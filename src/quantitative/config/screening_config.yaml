@@ -1,0 +1,30 @@
+# 多因子选股筛选条件配置（独立于一夜持股法）
+pre_filter:
+  market_cap:
+    min: 50      # 最小流通市值（亿）
+    max: 500     # 最大流通市值（亿）
+  turnover_rate:
+    min: 3.0     # 最小换手率（%）
+  volume_ratio:
+    min: 1.0     # 最小量比
+  change_pct:
+    min: -2.0    # 最小涨跌幅（%）
+    max: 9.9     # 最大涨跌幅（%），避免涨停
+
+# 因子阈值
+factor_thresholds:
+  technical:
+    trend_strength: 50   # 趋势强度最低分
+    rsi_min: 40
+    rsi_max: 80
+  fundamental:
+    roe_min: 8           # ROE最低值（%）
+    debt_ratio_max: 70   # 资产负债率最高值（%）
+  capital:
+    main_inflow_min: 0   # 主力资金净流入最低值
+
+# 输出配置
+output:
+  top_n: 30              # 输出TOP N只股票
+  report_format: markdown
+  include_details: true

@@ -1163,6 +1163,8 @@ class SearchService:
         serpapi_keys: Optional[List[str]] = None,
         minimax_keys: Optional[List[str]] = None,
         news_max_age_days: int = 3,
+        news_max_results: int = 10,
+        news_comprehensive_max: int = 5,
     ):
         """
         初始化搜索服务
@@ -1174,9 +1176,13 @@ class SearchService:
             serpapi_keys: SerpAPI Key 列表
             minimax_keys: MiniMax API Key 列表
             news_max_age_days: 新闻最大时效（天）
+            news_max_results: 单次搜索最大新闻数量
+            news_comprehensive_max: 综合情报每个维度最大数量
         """
         self._providers: List[BaseSearchProvider] = []
         self.news_max_age_days = max(1, news_max_age_days)
+        self.news_max_results = max(1, news_max_results)
+        self.news_comprehensive_max = max(1, news_comprehensive_max)
 
         # 初始化搜索引擎（按优先级排序）
         # 1. Bocha 优先（中文搜索优化，AI摘要）
@@ -1296,21 +1302,25 @@ class SearchService:
         self,
         stock_code: str,
         stock_name: str,
-        max_results: int = 5,
+        max_results: int = None,
         focus_keywords: Optional[List[str]] = None
     ) -> SearchResponse:
         """
         搜索股票相关新闻
-        
+
         Args:
             stock_code: 股票代码
             stock_name: 股票名称
-            max_results: 最大返回结果数
+            max_results: 最大返回结果数（None时使用配置的默认值）
             focus_keywords: 重点关注的关键词列表
-            
+
         Returns:
             SearchResponse 对象
         """
+        # 使用配置的默认值
+        if max_results is None:
+            max_results = self.news_max_results
+
         # 智能确定搜索时间范围
         # 策略：
         # 1. 周二至周五：搜索近1天（24小时）
@@ -1500,8 +1510,8 @@ class SearchService:
             provider_index += 1
             
             logger.info(f"[情报搜索] {dim['desc']}: 使用 {provider.name}")
-            
-            response = provider.search(dim['query'], max_results=3, days=self.news_max_age_days)
+
+            response = provider.search(dim['query'], max_results=self.news_comprehensive_max, days=self.news_max_age_days)
             results[dim['name']] = response
             search_count += 1
             

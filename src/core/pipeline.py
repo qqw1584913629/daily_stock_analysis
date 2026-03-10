@@ -89,6 +89,8 @@ class StockAnalysisPipeline:
             serpapi_keys=self.config.serpapi_keys,
             minimax_keys=self.config.minimax_api_keys,
             news_max_age_days=self.config.news_max_age_days,
+            news_max_results=self.config.news_max_results,
+            news_comprehensive_max=self.config.news_comprehensive_max,
         )
         
         logger.info(f"调度器初始化完成，最大并发数: {self.max_workers}")
@@ -556,7 +558,6 @@ class StockAnalysisPipeline:
                     news_response = self.search_service.search_stock_news(
                         stock_code=code,
                         stock_name=resolved_stock_name,
-                        max_results=5
                     )
                     if news_response.success and news_response.results:
                         query_context = self._build_query_context(query_id=query_id)

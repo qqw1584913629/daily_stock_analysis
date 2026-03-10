@@ -27,6 +27,8 @@ def _get_search_service():
         serpapi_keys=config.serpapi_keys,
         minimax_keys=config.minimax_api_keys,
         news_max_age_days=config.news_max_age_days,
+        news_max_results=config.news_max_results,
+        news_comprehensive_max=config.news_comprehensive_max,
     )
 
 
@@ -37,7 +39,7 @@ def _handle_search_stock_news(stock_code: str, stock_name: str) -> dict:
     if not service.is_available:
         return {"error": "No search engine available (no API keys configured)"}
 
-    response = service.search_stock_news(stock_code, stock_name, max_results=5)
+    response = service.search_stock_news(stock_code, stock_name)
 
     if not response.success:
         return {

@@ -69,6 +69,10 @@ def parse_arguments() -> argparse.Namespace:
   python main.py --single-notify    # 启用单股推送模式（每分析完一只立即推送）
   python main.py --schedule         # 启用定时任务模式
   python main.py --market-review    # 仅运行大盘复盘
+  python main.py --scan-market      # 扫描全市场股票并评分
+  python main.py --scan-market --min-score 70 --top-n 30  # 自定义评分阈值和数量
+  python main.py --multi-factor     # 运行多因子量化选股（完整模式）
+  python main.py --multi-factor --quick-mode  # 运行多因子量化选股（快速模式，盘中使用）
         '''
     )
 
@@ -208,6 +212,50 @@ def parse_arguments() -> argparse.Namespace:
         '--backtest-force',
         action='store_true',
         help='强制回测（即使已有回测结果也重新计算）'
+    )
+
+    parser.add_argument(
+        '--overnight',
+        action='store_true',
+        help='运行一夜持股法筛选'
+    )
+
+    parser.add_argument(
+        '--scan-market',
+        action='store_true',
+        help='扫描全市场股票并评分'
+    )
+
+    parser.add_argument(
+        '--min-score',
+        type=float,
+        default=60.0,
+        help='最低评分阈值（默认60分）'
+    )
+
+    parser.add_argument(
+        '--top-n',
+        type=int,
+        default=50,
+        help='返回前N只股票（默认50只）'
+    )
+
+    parser.add_argument(
+        '--multi-factor',
+        action='store_true',
+        help='运行多因子量化选股'
+    )
+
+    parser.add_argument(
+        '--quick-mode',
+        action='store_true',
+        help='快速模式（不含基本面分析，适合盘中）'
+    )
+
+    parser.add_argument(
+        '--with-sentiment',
+        action='store_true',
+        help='启用新闻情绪分析（耗时较长）'
     )
 
     return parser.parse_args()
@@ -587,7 +635,97 @@ def main() -> int:
         return 0
 
     try:
-        # 模式0: 回测
+        # 模式0: 全市场股票扫描
+        if getattr(args, 'scan_market', False):
+            logger.info("模式: 全市场股票扫描")
+            from src.overnight_holding.screener import OvernightScreener
+            from src.notification import NotificationService
+
+            screener = OvernightScreener(config)
+
+            # 扫描和评分
+            high_score_stocks = screener.scan_and_score_market(
+                min_score=args.min_score,
+                top_n=args.top_n,
+                use_phase1_filter=True  # 使用快速筛选
+            )
+
+            # 生成报告
+            report = screener.generate_market_scan_report(high_score_stocks)
+            logger.info(f"\n{report}")
+
+            # 推送通知
+            if not args.no_notify:
+                notifier = NotificationService()
+                if notifier.is_available():
+                    if notifier.send(report):
+                        logger.info("扫描报告已推送")
+                    else:
+                        logger.warning("扫描报告推送失败")
+                else:
+                    logger.warning("通知服务不可用，跳过推送")
+
+            return 0
+
+        # 模式1: 多因子量化选股
+        if getattr(args, 'multi_factor', False):
+            logger.info("模式: 多因子量化选股")
+            from src.quantitative.multi_factor_screener import MultiFactorScreener
+            from src.notification import NotificationService
+
+            screener = MultiFactorScreener(config)
+
+            # 执行选股（根据模式选择是否包含基本面）
+            quick_mode = getattr(args, 'quick_mode', False)
+            with_sentiment = getattr(args, 'with_sentiment', False)
+            report = screener.run_screening(
+                include_fundamental=not quick_mode,
+                include_sentiment=False,
+                max_workers=3
+            )
+
+            logger.info(f"\n{report}")
+
+            # 推送通知
+            if not args.no_notify:
+                notifier = NotificationService()
+                if notifier.is_available():
+                    if notifier.send(report):
+                        logger.info("选股报告已推送")
+                    else:
+                        logger.warning("选股报告推送失败")
+                else:
+                    logger.warning("通知服务不可用，跳过推送")
+
+            return 0
+
+        # 模式2: 一夜持股法筛选
+        if getattr(args, 'overnight', False):
+            logger.info("模式: 一夜持股法筛选")
+            from src.overnight_holding.screener import OvernightScreener
+            from src.notification import NotificationService
+
+            screener = OvernightScreener(config)
+            candidates = screener.screen_stocks()
+
+            # 生成报告
+            report = screener.generate_report(candidates)
+            logger.info(f"\n{report}")
+
+            # 推送通知
+            if not args.no_notify:
+                notifier = NotificationService()
+                if notifier.is_available():
+                    if notifier.send(report):
+                        logger.info("选股报告已推送")
+                    else:
+                        logger.warning("选股报告推送失败")
+                else:
+                    logger.warning("通知服务不可用，跳过推送")
+
+            return 0
+
+        # 模式1: 回测
         if getattr(args, 'backtest', False):
             logger.info("模式: 回测")
             from src.services.backtest_service import BacktestService
@@ -641,6 +779,8 @@ def main() -> int:
                     serpapi_keys=config.serpapi_keys,
                     minimax_keys=config.minimax_api_keys,
                     news_max_age_days=config.news_max_age_days,
+                    news_max_results=config.news_max_results,
+                    news_comprehensive_max=config.news_comprehensive_max,
                 )
 
             if config.gemini_api_key or config.openai_api_key:

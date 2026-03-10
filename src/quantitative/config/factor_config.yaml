@@ -1,0 +1,32 @@
+# 因子权重配置
+weights:
+  technical: 0.35      # 技术面
+  fundamental: 0.25    # 基本面
+  capital: 0.20        # 资金面
+  sentiment: 0.20      # 新闻面
+
+# 技术因子权重（总和=1.0）
+technical_factors:
+  trend_strength: 0.286   # 趋势强度
+  momentum: 0.229         # 动量因子
+  macd_strength: 0.200    # MACD强度
+  rsi_score: 0.143        # RSI相对强弱
+  volume_price: 0.143     # 量价配合度
+
+# 基本面因子权重（总和=1.0）
+fundamental_factors:
+  profitability: 0.32   # ROE盈利能力
+  growth: 0.28          # 成长性
+  valuation: 0.20       # 估值水平
+  financial_health: 0.20 # 财务健康
+
+# 资金面因子权重（总和=1.0）
+capital_factors:
+  main_inflow: 0.40     # 主力资金净流入
+  hsgt_inflow: 0.35     # 北向资金
+  big_deal: 0.25        # 大单成交占比
+
+# 新闻情绪因子权重（总和=1.0）
+sentiment_factors:
+  sentiment_score: 0.60  # 新闻情绪得分
+  news_heat: 0.40        # 新闻热度

@@ -91,6 +91,8 @@ class MarketCommand(BotCommand):
                     serpapi_keys=config.serpapi_keys,
                     minimax_keys=config.minimax_api_keys,
                     news_max_age_days=config.news_max_age_days,
+                    news_max_results=config.news_max_results,
+                    news_comprehensive_max=config.news_comprehensive_max,
                 )
 
             # 初始化 AI 分析器

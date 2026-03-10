@@ -138,6 +138,8 @@ class Config:
 
     # === 新闻与分析筛选配置 ===
     news_max_age_days: int = 3   # 新闻最大时效（天）
+    news_max_results: int = 10   # 单次搜索最大新闻数量
+    news_comprehensive_max: int = 5  # 综合情报每个维度最大数量
     bias_threshold: float = 5.0  # 乖离率阈值（%），超过此值提示不追高
 
     # === Agent 模式配置 ===
@@ -332,6 +334,35 @@ class Config:
     
     # Telegram 机器人 - 已有 telegram_bot_token, telegram_chat_id
     telegram_webhook_secret: Optional[str] = None   # Webhook 密钥
+
+    # === 一夜持股法配置 ===
+    overnight_holding_enabled: bool = True
+    overnight_gain_min: float = 3.0
+    overnight_gain_max: float = 5.0
+    overnight_volume_ratio_min: float = 1.0
+    overnight_turnover_min: float = 5.0
+    overnight_turnover_max: float = 10.0
+    overnight_mv_min: float = 50.0
+    overnight_mv_max: float = 200.0
+    overnight_screen_time: str = "14:30"
+    overnight_notify_time: str = "14:35"
+    overnight_backtest_days: int = 90
+    overnight_backtest_capital: float = 100000.0
+    overnight_intraday_source: str = "efinance"
+
+    # === 全市场扫描配置 ===
+    market_scan_enabled: bool = True
+    market_scan_gain_min: Optional[float] = None
+    market_scan_gain_max: Optional[float] = None
+    market_scan_volume_ratio_min: Optional[float] = None
+    market_scan_turnover_min: Optional[float] = None
+    market_scan_turnover_max: Optional[float] = None
+    market_scan_mv_min: Optional[float] = None
+    market_scan_mv_max: Optional[float] = None
+    market_scan_min_score: float = 60.0
+    market_scan_top_n: int = 50
+    market_scan_max_workers: int = 10
+    market_scan_cache_ttl: int = 600
 
     # === 配置校验模式 ===
     # CONFIG_VALIDATE_MODE=warn (default): log all issues but always continue startup
@@ -609,6 +640,8 @@ class Config:
             brave_api_keys=brave_api_keys,
             serpapi_keys=serpapi_keys,
             news_max_age_days=max(1, int(os.getenv('NEWS_MAX_AGE_DAYS', '3'))),
+            news_max_results=max(1, int(os.getenv('NEWS_MAX_RESULTS', '10'))),
+            news_comprehensive_max=max(1, int(os.getenv('NEWS_COMPREHENSIVE_MAX', '5'))),
             bias_threshold=max(1.0, float(os.getenv('BIAS_THRESHOLD', '5.0'))),
             agent_mode=os.getenv('AGENT_MODE', 'false').lower() == 'true',
             agent_max_steps=int(os.getenv('AGENT_MAX_STEPS', '10')),
@@ -723,7 +756,35 @@ class Config:
             # - tushare: Tushare Pro，需要2000积分，数据全面
             realtime_source_priority=cls._resolve_realtime_source_priority(),
             realtime_cache_ttl=int(os.getenv('REALTIME_CACHE_TTL', '600')),
-            circuit_breaker_cooldown=int(os.getenv('CIRCUIT_BREAKER_COOLDOWN', '300'))
+            circuit_breaker_cooldown=int(os.getenv('CIRCUIT_BREAKER_COOLDOWN', '300')),
+            # 一夜持股法配置
+            overnight_holding_enabled=os.getenv('OVERNIGHT_HOLDING_ENABLED', 'true').lower() == 'true',
+            overnight_gain_min=float(os.getenv('OVERNIGHT_GAIN_MIN', '3.0')),
+            overnight_gain_max=float(os.getenv('OVERNIGHT_GAIN_MAX', '5.0')),
+            overnight_volume_ratio_min=float(os.getenv('OVERNIGHT_VOLUME_RATIO_MIN', '1.0')),
+            overnight_turnover_min=float(os.getenv('OVERNIGHT_TURNOVER_MIN', '5.0')),
+            overnight_turnover_max=float(os.getenv('OVERNIGHT_TURNOVER_MAX', '10.0')),
+            overnight_mv_min=float(os.getenv('OVERNIGHT_MV_MIN', '50')),
+            overnight_mv_max=float(os.getenv('OVERNIGHT_MV_MAX', '200')),
+            overnight_screen_time=os.getenv('OVERNIGHT_SCREEN_TIME', '14:30'),
+            overnight_notify_time=os.getenv('OVERNIGHT_NOTIFY_TIME', '14:35'),
+            overnight_backtest_days=int(os.getenv('OVERNIGHT_BACKTEST_DAYS', '90')),
+            overnight_backtest_capital=float(os.getenv('OVERNIGHT_BACKTEST_CAPITAL', '100000')),
+            overnight_intraday_source=os.getenv('OVERNIGHT_INTRADAY_SOURCE', 'efinance'),
+
+            # === 全市场扫描配置 ===
+            market_scan_enabled=os.getenv('MARKET_SCAN_ENABLED', 'true').lower() == 'true',
+            market_scan_gain_min=float(os.getenv('MARKET_SCAN_GAIN_MIN').strip()) if os.getenv('MARKET_SCAN_GAIN_MIN', '').strip() else None,
+            market_scan_gain_max=float(os.getenv('MARKET_SCAN_GAIN_MAX').strip()) if os.getenv('MARKET_SCAN_GAIN_MAX', '').strip() else None,
+            market_scan_volume_ratio_min=float(os.getenv('MARKET_SCAN_VOLUME_RATIO_MIN').strip()) if os.getenv('MARKET_SCAN_VOLUME_RATIO_MIN', '').strip() else None,
+            market_scan_turnover_min=float(os.getenv('MARKET_SCAN_TURNOVER_MIN').strip()) if os.getenv('MARKET_SCAN_TURNOVER_MIN', '').strip() else None,
+            market_scan_turnover_max=float(os.getenv('MARKET_SCAN_TURNOVER_MAX').strip()) if os.getenv('MARKET_SCAN_TURNOVER_MAX', '').strip() else None,
+            market_scan_mv_min=float(os.getenv('MARKET_SCAN_MV_MIN').strip()) if os.getenv('MARKET_SCAN_MV_MIN', '').strip() else None,
+            market_scan_mv_max=float(os.getenv('MARKET_SCAN_MV_MAX').strip()) if os.getenv('MARKET_SCAN_MV_MAX', '').strip() else None,
+            market_scan_min_score=float(os.getenv('MARKET_SCAN_MIN_SCORE', '60.0')),
+            market_scan_top_n=int(os.getenv('MARKET_SCAN_TOP_N', '50')),
+            market_scan_max_workers=int(os.getenv('MARKET_SCAN_MAX_WORKERS', '10')),
+            market_scan_cache_ttl=int(os.getenv('MARKET_SCAN_CACHE_TTL', '600')),
         )
     
     @classmethod
