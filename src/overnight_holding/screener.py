@@ -179,89 +179,77 @@ class OvernightScreener:
 
     def _get_all_stock_quotes(self) -> List[UnifiedRealtimeQuote]:
         """
-        获取全市场A股实时行情
-
-        使用 efinance 的批量接口，一次性获取所有股票
+        Fetch real-time quotes for all A-share stocks via AkshareFetcher,
+        reusing the shared 20-minute _realtime_cache to avoid redundant requests.
 
         Returns:
-            实时行情列表
+            List of UnifiedRealtimeQuote objects
         """
-        try:
-            # 使用 efinance 的批量实时行情接口
-            import efinance as ef
+        from data_provider.realtime_types import UnifiedRealtimeQuote, RealtimeSource
+        from data_provider.akshare_fetcher import AkshareFetcher
 
-            logger.info("调用 efinance 获取全市场实时行情...")
-            df = ef.stock.get_realtime_quotes()
+        # Locate the AkshareFetcher instance held by fetcher_manager
+        akshare_fetcher = None
+        for f in self.fetcher_manager._fetchers:
+            if isinstance(f, AkshareFetcher):
+                akshare_fetcher = f
+                break
 
-            if df is None or df.empty:
-                logger.error("efinance 返回空数据")
-                return []
+        if akshare_fetcher is None:
+            logger.error("AkshareFetcher not found in fetcher_manager")
+            return []
 
-            logger.info(f"efinance 返回 {len(df)} 条数据")
+        df = akshare_fetcher.get_all_realtime_quotes_df()
 
-            # 获取列名（在循环外执行一次）
-            code_col = '股票代码' if '股票代码' in df.columns else 'code'
-            name_col = '股票名称' if '股票名称' in df.columns else 'name'
-            price_col = '最新价' if '最新价' in df.columns else 'price'
-            pct_col = '涨跌幅' if '涨跌幅' in df.columns else 'pct_chg'
-            vol_ratio_col = '量比' if '量比' in df.columns else 'volume_ratio'
-            turn_col = '换手率' if '换手率' in df.columns else 'turnover_rate'
-            circ_mv_col = '流通市值' if '流通市值' in df.columns else 'circ_mv'
+        if df is None or df.empty:
+            logger.error("get_all_realtime_quotes_df returned empty data")
+            return []
 
-            # 安全转换数值字段，处理 '-' 等无效值
-            def safe_float(value, default=0.0):
-                """安全转换为浮点数"""
-                if value is None or value == '' or value == '-':
-                    return default
-                try:
-                    return float(value)
-                except (ValueError, TypeError):
-                    return default
+        logger.info(f"Full-market DataFrame: {len(df)} rows")
 
-            # 转换为 UnifiedRealtimeQuote 对象列表
-            quotes = []
-            for _, row in df.iterrows():
-                try:
-                    code = str(row.get(code_col, ''))
-                    name = str(row.get(name_col, ''))
+        def safe_float(value, default=0.0):
+            if value is None or value == '' or value == '-':
+                return default
+            try:
+                return float(value)
+            except (ValueError, TypeError):
+                return default
 
-                    price = safe_float(row.get(price_col))
-                    change_pct = safe_float(row.get(pct_col))
-                    volume_ratio = safe_float(row.get(vol_ratio_col))
-                    turnover_rate = safe_float(row.get(turn_col))
-                    circ_mv = safe_float(row.get(circ_mv_col))
+        quotes = []
+        for _, row in df.iterrows():
+            try:
+                code = str(row.get('代码', ''))
+                name = str(row.get('名称', ''))
+                price = safe_float(row.get('最新价'))
+                change_pct = safe_float(row.get('涨跌幅'))
+                volume_ratio = safe_float(row.get('量比'))
+                turnover_rate = safe_float(row.get('换手率'))
+                circ_mv = safe_float(row.get('流通市值'))
 
-                    # 跳过无效数据
-                    if not code or not name or price <= 0:
-                        continue
-
-                    # 跳过ST股票
-                    if 'ST' in name or 'st' in name:
-                        continue
-
-                    from data_provider.realtime_types import UnifiedRealtimeQuote, RealtimeSource
-                    quote = UnifiedRealtimeQuote(
-                        code=code,
-                        name=name,
-                        source=RealtimeSource.EFINANCE,
-                        price=price,
-                        change_pct=change_pct,
-                        volume_ratio=volume_ratio,
-                        turnover_rate=turnover_rate,
-                        circ_mv=circ_mv,
-                    )
-                    quotes.append(quote)
-
-                except Exception as e:
-                    logger.debug(f"解析行情数据失败: {e}")
+                if not code or not name or price <= 0:
                     continue
 
-            logger.info(f"成功解析 {len(quotes)} 只股票的行情数据")
-            return quotes
+                if 'ST' in name or 'st' in name:
+                    continue
 
-        except Exception as e:
-            logger.error(f"获取全市场行情失败: {e}")
-            return []
+                quote = UnifiedRealtimeQuote(
+                    code=code,
+                    name=name,
+                    source=RealtimeSource.AKSHARE_EM,
+                    price=price,
+                    change_pct=change_pct,
+                    volume_ratio=volume_ratio,
+                    turnover_rate=turnover_rate,
+                    circ_mv=circ_mv,
+                )
+                quotes.append(quote)
+
+            except Exception as e:
+                logger.debug(f"Failed to parse quote row: {e}")
+                continue
+
+        logger.info(f"Parsed {len(quotes)} valid stock quotes")
+        return quotes
 
     def _step1_filter_by_gain(self, quotes: List[UnifiedRealtimeQuote]) -> List[UnifiedRealtimeQuote]:
         """

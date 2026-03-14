@@ -918,10 +918,68 @@ class AkshareFetcher(BaseFetcher):
             circuit_breaker.record_failure(source_key, str(e))
             return None
     
+    def get_all_realtime_quotes_df(self) -> pd.DataFrame:
+        """
+        Return the full A-share real-time quote DataFrame, using the shared
+        _realtime_cache (same cache as get_realtime_quote).
+
+        Callers that need all stocks at once (e.g. OvernightScreener) should
+        use this instead of calling ak.stock_zh_a_spot_em() directly, so the
+        20-minute cache is reused and duplicate network requests are avoided.
+
+        Returns:
+            DataFrame with columns: 代码, 名称, 最新价, 涨跌幅, 量比, 换手率,
+            流通市值, etc.  Empty DataFrame on failure.
+        """
+        import akshare as ak
+        circuit_breaker = get_realtime_circuit_breaker()
+        source_key = "akshare_em"
+
+        try:
+            current_time = time.time()
+            if (_realtime_cache['data'] is not None and
+                    current_time - _realtime_cache['timestamp'] < _realtime_cache['ttl']):
+                cache_age = int(current_time - _realtime_cache['timestamp'])
+                logger.debug(f"[缓存命中] A股实时行情(全量) - 缓存年龄 {cache_age}s/{_realtime_cache['ttl']}s")
+                return _realtime_cache['data']
+
+            logger.info("[缓存未命中] 触发全量刷新 A股实时行情(东财) via get_all_realtime_quotes_df")
+            last_error: Optional[Exception] = None
+            df = None
+            for attempt in range(1, 3):
+                try:
+                    self._set_random_user_agent()
+                    self._enforce_rate_limit()
+                    logger.info(f"[API调用] ak.stock_zh_a_spot_em() (attempt {attempt}/2)")
+                    import time as _time
+                    t0 = _time.time()
+                    df = ak.stock_zh_a_spot_em()
+                    logger.info(f"[API返回] {len(df)} 只股票, 耗时 {_time.time() - t0:.2f}s")
+                    circuit_breaker.record_success(source_key)
+                    break
+                except Exception as e:
+                    last_error = e
+                    logger.warning(f"[API错误] ak.stock_zh_a_spot_em 失败 (attempt {attempt}/2): {e}")
+                    time.sleep(min(2 ** attempt, 5))
+
+            if df is None:
+                logger.error(f"[API错误] ak.stock_zh_a_spot_em 最终失败: {last_error}")
+                circuit_breaker.record_failure(source_key, str(last_error))
+                df = pd.DataFrame()
+
+            _realtime_cache['data'] = df
+            _realtime_cache['timestamp'] = current_time
+            logger.info(f"[缓存更新] A股实时行情(全量) 已刷新，TTL={_realtime_cache['ttl']}s")
+            return df
+
+        except Exception as e:
+            logger.error(f"[get_all_realtime_quotes_df] 异常: {e}")
+            return pd.DataFrame()
+
     def _get_stock_realtime_quote_sina(self, stock_code: str) -> Optional[UnifiedRealtimeQuote]:
         """
         获取普通 A 股实时行情数据（新浪财经数据源）
-        
+
         数据来源：新浪财经接口（直连，单股票查询）
         优点：单股票查询，负载小，速度快
         缺点：数据字段较少，无量比/PE/PB等
