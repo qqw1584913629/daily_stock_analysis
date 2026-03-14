@@ -1,0 +1,53 @@
+name: overnight_holding
+display_name: 一夜持股法
+strategy_type: screening
+description: 尾盘买入强势股，次日开盘卖出，适合短线交易
+
+# 筛选条件
+filters:
+  # 涨幅范围（%）
+  change_pct:
+    min: 3.0
+    max: 5.0
+
+  # 量比（倍）
+  volume_ratio:
+    min: 1.0
+
+  # 换手率（%）
+  turnover_rate:
+    min: 5.0
+    max: 10.0
+
+  # 流通市值（亿元）
+  market_cap:
+    min: 50
+    max: 200
+
+# 评分权重（总和会自动归一化）
+scoring:
+  technical: 0.50    # 技术分析
+  news: 0.30         # 新闻情绪
+  fund_flow: 0.10    # 资金流向
+  sector: 0.10       # 板块联动
+
+# 风险控制
+risk_control:
+  exclude_st: true              # 排除ST股票
+  max_limit_up_days: 2          # 最大连续涨停天数
+  max_bias: 10.0                # 最大乖离率（%）
+  max_volume_ratio: 10.0        # 最大量比
+  time_window: "14:30-15:00"    # 交易时间窗口
+
+# 持仓周期（天）
+holding_period: 1
+
+# 策略说明
+notes: |
+  一夜持股法核心要点：
+  1. 选择涨幅3-5%的强势股（不追高）
+  2. 量比>1，有资金关注
+  3. 换手率5-10%，流动性适中
+  4. 市值50-200亿，避免小盘和大盘
+  5. 14:50左右买入，次日开盘卖出
+  6. 止损-3%，止盈+2%

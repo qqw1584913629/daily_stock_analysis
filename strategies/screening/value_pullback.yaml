@@ -1,0 +1,54 @@
+name: value_pullback
+display_name: 价值回踩
+strategy_type: screening
+description: 优质股票回调到支撑位，适合中长线布局
+
+# 筛选条件
+filters:
+  # 涨幅范围（%）- 允许回调
+  change_pct:
+    min: -5.0
+    max: 2.0
+
+  # 量比（倍）- 缩量回调
+  volume_ratio:
+    min: 0.5
+    max: 1.5
+
+  # 换手率（%）- 低换手
+  turnover_rate:
+    min: 2.0
+    max: 8.0
+
+  # 流通市值（亿元）- 大中盘为主
+  market_cap:
+    min: 100
+    max: 1000
+
+# 评分权重
+scoring:
+  technical: 0.40    # 技术分析
+  news: 0.40         # 新闻情绪（重要）
+  fund_flow: 0.10    # 资金流向
+  sector: 0.10       # 板块联动
+
+# 风险控制
+risk_control:
+  exclude_st: true
+  max_limit_up_days: 0          # 不要涨停股
+  max_bias: 5.0                 # 低乖离率
+  max_volume_ratio: 3.0         # 不要放量
+  time_window: "09:30-15:00"    # 全天可操作
+
+# 持仓周期（天）
+holding_period: 10
+
+# 策略说明
+notes: |
+  价值回踩策略要点：
+  1. 优质股票（基本面好、新闻正面）
+  2. 回调到MA20或MA60支撑位
+  3. 缩量回调（量比<1.5）
+  4. 大中盘股，流动性好
+  5. 中长线持有，等待反弹
+  6. 止损-8%，止盈+15%

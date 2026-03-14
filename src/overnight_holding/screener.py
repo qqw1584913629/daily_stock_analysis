@@ -112,6 +112,13 @@ class OvernightScreener:
         logger.info(f"开始执行一夜持股法筛选 - {timestamp}")
         logger.info(f"=" * 60)
 
+        # Check time window before screening
+        from src.overnight_holding.risk_filter import RiskFilter
+        risk_filter = RiskFilter(self.config)
+        if not risk_filter.check_time_window():
+            logger.error("当前时间不在执行窗口内，建议在 14:30-15:00 之间运行")
+            return []
+
         # Phase 1: 步骤1-4（快速筛选）
         logger.info("\n【Phase 1】步骤1-4：快速筛选（涨幅、量比、换手率、市值）")
         candidates = self._phase1_quick_filter()
@@ -471,6 +478,7 @@ class OvernightScreener:
                     'bias_ma5': result.bias_ma5,
                     'macd_status': result.macd_status.value,
                     'rsi_status': result.rsi_status.value,
+                    'df': df,  # Keep df for risk check
                 }
             except Exception as e:
                 logger.debug(f"评分失败 {candidate.code}({candidate.name}): {e}")
@@ -495,13 +503,218 @@ class OvernightScreener:
                     failed_count += 1
 
         # 按评分排序
-        scored_stocks.sort(key=lambda x: x['score'], reverse=True)
+        scored_stocks.sort(key=lambda x: x.get('final_score', x.get('score', 0)), reverse=True)
 
         logger.info(f"评分完成，成功评分 {len(scored_stocks)} 只股票，失败 {failed_count} 只")
         if failed_count > 0:
             logger.warning(f"有 {failed_count} 只股票评分失败（可能是数据获取失败），请使用 --debug 查看详情")
 
         return scored_stocks
+
+    def score_candidates_enhanced(
+        self,
+        candidates: List[OvernightCandidate],
+        max_workers: int = 10
+    ) -> List[Dict[str, Any]]:
+        """
+        Enhanced scoring with news analysis, risk filtering, fund flow, and sector analysis
+
+        Args:
+            candidates: Candidate stock list
+            max_workers: Concurrent thread count
+
+        Returns:
+            Scored and filtered stock list, sorted by final score
+        """
+        from src.stock_analyzer import StockTrendAnalyzer
+        from src.overnight_holding.risk_filter import RiskFilter
+        from src.overnight_holding.news_analyzer import NewsAnalyzer
+        from src.overnight_holding.fund_flow_analyzer import FundFlowAnalyzer
+        from src.overnight_holding.sector_analyzer import SectorAnalyzer
+        from concurrent.futures import ThreadPoolExecutor, as_completed
+        from datetime import timedelta
+
+        # Initialize analyzers
+        trend_analyzer = StockTrendAnalyzer()
+        risk_filter = RiskFilter(self.config)
+        news_analyzer = NewsAnalyzer(self.config)
+        fund_flow_analyzer = FundFlowAnalyzer(self.fetcher_manager, self.config)
+        sector_analyzer = SectorAnalyzer(self.fetcher_manager, self.config)
+
+        # Parse score weights from config
+        weights_str = getattr(self.config, 'overnight_score_weights', 'tech:50,news:30,fund:10,sector:10')
+        weights = self._parse_score_weights(weights_str)
+
+        logger.info(f"Enhanced scoring enabled with weights: {weights}")
+
+        def score_single_stock(candidate):
+            try:
+                # Get K-line data
+                end_date = datetime.now().strftime('%Y-%m-%d')
+                start_date = (datetime.now() - timedelta(days=90)).strftime('%Y-%m-%d')
+                result = self.fetcher_manager.get_daily_data(
+                    candidate.code, start_date, end_date
+                )
+
+                df = result[0] if isinstance(result, tuple) else result
+
+                if df is None or df.empty:
+                    logger.debug(f"Scoring failed {candidate.code}({candidate.name}): No K-line data")
+                    return None
+
+                # Inject realtime price
+                if candidate.price > 0:
+                    df = self._inject_realtime_price(df, candidate.price)
+
+                # 1. Technical analysis score (0-100)
+                trend_result = trend_analyzer.analyze(df, candidate.code)
+                tech_score = trend_result.signal_score
+
+                # 2. Risk check (filter out high-risk stocks)
+                risk_result = risk_filter.check_stock(
+                    candidate.code,
+                    candidate.name,
+                    df,
+                    candidate.price,
+                    candidate.volume_ratio
+                )
+
+                if not risk_result.passed:
+                    logger.info(f"[FAIL] Risk filter rejected: {candidate.name}({candidate.code}), "
+                                f"factors={risk_result.risk_factors}")
+                    return None
+
+                # 3. News sentiment score (0-100)
+                news_score = 50.0  # Default neutral
+                news_result = None
+                if news_analyzer.enabled:
+                    news_result = news_analyzer.analyze(candidate.code, candidate.name)
+                    if news_result and news_result.search_success:
+                        news_score = news_result.sentiment_score
+
+                # 4. Fund flow score (0-100)
+                fund_score = 50.0  # Default neutral
+                fund_result = None
+                if fund_flow_analyzer.enabled:
+                    fund_result = fund_flow_analyzer.analyze(candidate.code)
+                    if fund_result:
+                        fund_score = fund_result.fund_score
+
+                # 5. Sector score (0-100)
+                sector_score = 50.0  # Default neutral
+                sector_result = None
+                if sector_analyzer.enabled:
+                    sector_result = sector_analyzer.analyze(candidate.code, candidate.change_pct)
+                    if sector_result:
+                        sector_score = sector_result.sector_score
+
+                # 6. Calculate weighted final score
+                final_score = (
+                    tech_score * weights.get('tech', 0.5) +
+                    news_score * weights.get('news', 0.3) +
+                    fund_score * weights.get('fund', 0.1) +
+                    sector_score * weights.get('sector', 0.1)
+                )
+
+                return {
+                    'code': candidate.code,
+                    'name': candidate.name,
+                    'final_score': round(final_score, 2),
+                    'tech_score': round(tech_score, 2),
+                    'news_score': round(news_score, 2),
+                    'fund_score': round(fund_score, 2),
+                    'sector_score': round(sector_score, 2),
+                    'signal': trend_result.buy_signal.value,
+                    'trend': trend_result.trend_status.value,
+                    'price': candidate.price,
+                    'change_pct': candidate.change_pct,
+                    'volume_ratio': candidate.volume_ratio,
+                    'turnover_rate': candidate.turnover_rate,
+                    'ma5': trend_result.ma5,
+                    'ma10': trend_result.ma10,
+                    'ma20': trend_result.ma20,
+                    'bias_ma5': trend_result.bias_ma5,
+                    'macd_status': trend_result.macd_status.value,
+                    'rsi_status': trend_result.rsi_status.value,
+                    'risk_level': risk_result.risk_level,
+                    'risk_factors': risk_result.risk_factors,
+                    'news_sentiment': news_result.sentiment if news_result else '未分析',
+                    'news_count': news_result.news_count if news_result else 0,
+                    'news_key_points': news_result.key_points if news_result else [],
+                    'news_risk_warnings': news_result.risk_warnings if news_result else [],
+                    'fund_main_inflow': fund_result.main_net_inflow if fund_result else 0,
+                    'sector_names': sector_result.sectors[:3] if sector_result else [],
+                    'sector_rank': sector_result.sector_rank if sector_result else 0,
+                }
+
+            except Exception as e:
+                logger.debug(f"Enhanced scoring failed {candidate.code}({candidate.name}): {e}")
+                return None
+
+        # Concurrent scoring
+        logger.info(f"Starting enhanced scoring for {len(candidates)} stocks ({max_workers} threads)...")
+        scored_stocks = []
+        failed_count = 0
+
+        with ThreadPoolExecutor(max_workers=max_workers) as executor:
+            futures = {
+                executor.submit(score_single_stock, c): c
+                for c in candidates
+            }
+
+            for future in as_completed(futures):
+                result = future.result()
+                if result is not None:
+                    scored_stocks.append(result)
+                else:
+                    failed_count += 1
+
+        # Sort by final score
+        scored_stocks.sort(key=lambda x: x['final_score'], reverse=True)
+
+        logger.info(f"Enhanced scoring completed: {len(scored_stocks)} passed, {failed_count} failed/filtered")
+
+        return scored_stocks
+
+    def _parse_score_weights(self, weights_str: str) -> Dict[str, float]:
+        """
+        Parse score weights from config string
+
+        Args:
+            weights_str: Weight string, e.g., "tech:50,news:30,fund:10,sector:10"
+
+        Returns:
+            Weight dict with normalized values (sum=1.0)
+        """
+        weights = {}
+        total = 0.0
+
+        try:
+            for part in weights_str.split(','):
+                key, value = part.strip().split(':')
+                weights[key.strip()] = float(value.strip())
+                total += weights[key.strip()]
+
+            # Normalize to sum=1.0
+            if total > 0:
+                for key in weights:
+                    weights[key] = weights[key] / total
+
+        except Exception as e:
+            logger.warning(f"Failed to parse score weights '{weights_str}': {e}, using defaults")
+            weights = {'tech': 0.5, 'news': 0.3, 'fund': 0.1, 'sector': 0.1}
+
+        # Ensure required keys exist with defaults
+        if 'tech' not in weights:
+            weights['tech'] = 0.5
+        if 'news' not in weights:
+            weights['news'] = 0.3
+        if 'fund' not in weights:
+            weights['fund'] = 0.1
+        if 'sector' not in weights:
+            weights['sector'] = 0.1
+
+        return weights
 
     def scan_and_score_market(
         self,
@@ -550,14 +763,14 @@ class OvernightScreener:
             logger.warning("无候选股票可评分")
             return []
 
-        # Phase 2: 批量评分
-        max_workers = getattr(self.config, 'market_scan_max_workers', 10)
-        scored_stocks = self.score_candidates(candidates, max_workers=max_workers)
+        # Phase 2: 批量评分（使用增强评分）
+        max_workers = getattr(self.config, 'market_scan_max_workers', 3)
+        scored_stocks = self.score_candidates_enhanced(candidates, max_workers=max_workers)
 
         # 筛选高分股票
         high_score_stocks = [
             s for s in scored_stocks
-            if s['score'] >= min_score
+            if s['final_score'] >= min_score
         ]
 
         logger.info(f"高分股票（>={min_score}分）：{len(high_score_stocks)} 只")
@@ -591,9 +804,9 @@ class OvernightScreener:
         report.append("")
 
         # 统计信息
-        avg_score = sum(s['score'] for s in scored_stocks) / len(scored_stocks)
-        strong_buy = len([s for s in scored_stocks if s['signal'] == '强烈买入'])
-        buy = len([s for s in scored_stocks if s['signal'] == '买入'])
+        avg_score = sum(s.get('final_score', s.get('score', 0)) for s in scored_stocks) / len(scored_stocks)
+        strong_buy = len([s for s in scored_stocks if s.get('signal') == '强烈买入'])
+        buy = len([s for s in scored_stocks if s.get('signal') == '买入'])
 
         report.append("## 统计信息")
         report.append("")
@@ -620,16 +833,54 @@ class OvernightScreener:
 
             report.append(f"### {i}. {stock['name']} ({stock['code']}) {signal_emoji}")
             report.append("")
-            report.append(f"- **综合评分**: {stock['score']:.2f} / 100")
-            report.append(f"- **买入信号**: {stock['signal']}")
-            report.append(f"- **趋势状态**: {stock['trend']}")
-            report.append(f"- **最新价**: {stock['price']:.2f}")
-            report.append(f"- **涨跌幅**: {stock['change_pct']:.2f}%")
-            report.append(f"- **量比**: {stock['volume_ratio']:.2f}")
-            report.append(f"- **换手率**: {stock['turnover_rate']:.2f}%")
-            report.append(f"- **乖离率(MA5)**: {stock['bias_ma5']:.2f}%")
-            report.append(f"- **MACD**: {stock['macd_status']}")
-            report.append(f"- **RSI**: {stock['rsi_status']}")
+
+            # 使用 final_score 或 score（兼容两种评分方法）
+            score = stock.get('final_score', stock.get('score', 0))
+            report.append(f"- **综合评分**: {score:.2f} / 100")
+
+            # 如果有分项评分，显示详细信息
+            if 'tech_score' in stock:
+                report.append(f"  - 技术分析: {stock['tech_score']:.2f}")
+            if 'news_score' in stock:
+                report.append(f"  - 新闻情绪: {stock['news_score']:.2f}")
+            if 'fund_score' in stock:
+                report.append(f"  - 资金流向: {stock['fund_score']:.2f}")
+            if 'sector_score' in stock:
+                report.append(f"  - 板块联动: {stock['sector_score']:.2f}")
+
+            report.append(f"- **买入信号**: {stock.get('signal', 'N/A')}")
+            report.append(f"- **趋势状态**: {stock.get('trend', 'N/A')}")
+            report.append(f"- **最新价**: {stock.get('price', 0):.2f}")
+            report.append(f"- **涨跌幅**: {stock.get('change_pct', 0):.2f}%")
+            report.append(f"- **量比**: {stock.get('volume_ratio', 0):.2f}")
+            report.append(f"- **换手率**: {stock.get('turnover_rate', 0):.2f}%")
+            report.append(f"- **乖离率(MA5)**: {stock.get('bias_ma5', 0):.2f}%")
+            report.append(f"- **MACD**: {stock.get('macd_status', 'N/A')}")
+            report.append(f"- **RSI**: {stock.get('rsi_status', 'N/A')}")
+
+            # 显示风险信息
+            if 'risk_level' in stock:
+                report.append(f"- **风险等级**: {stock['risk_level']}")
+            if 'risk_factors' in stock and stock['risk_factors']:
+                report.append(f"- **风险因素**: {', '.join(stock['risk_factors'])}")
+
+            # 显示新闻信息
+            if 'news_sentiment' in stock and stock['news_sentiment'] != '未分析':
+                report.append(f"- **新闻情绪**: {stock['news_sentiment']} ({stock.get('news_count', 0)}条)")
+            if 'news_key_points' in stock and stock['news_key_points']:
+                report.append(f"- **关键要点**: {'; '.join(stock['news_key_points'][:3])}")
+
+            # 显示资金流向
+            if 'fund_main_inflow' in stock:
+                inflow = stock['fund_main_inflow']
+                report.append(f"- **主力资金**: {inflow:.2f}万元")
+
+            # 显示板块信息
+            if 'sector_names' in stock and stock['sector_names']:
+                report.append(f"- **所属板块**: {', '.join(stock['sector_names'])}")
+            if 'sector_rank' in stock and stock['sector_rank'] > 0:
+                report.append(f"- **板块排名**: 第{stock['sector_rank']}名")
+
             report.append("")
 
         if len(scored_stocks) > 20:

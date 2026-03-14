@@ -1,0 +1,53 @@
+name: trend_breakout
+display_name: 趋势突破
+strategy_type: screening
+description: 捕捉突破关键阻力位的强势股，适合中短线持有
+
+# 筛选条件
+filters:
+  # 涨幅范围（%）- 允许小幅回调到大幅上涨
+  change_pct:
+    min: -2.0
+    max: 8.0
+
+  # 量比（倍）- 要求明显放量
+  volume_ratio:
+    min: 2.0
+
+  # 换手率（%）- 活跃度要求
+  turnover_rate:
+    min: 3.0
+    max: 15.0
+
+  # 流通市值（亿元）- 中小盘为主
+  market_cap:
+    min: 30
+    max: 300
+
+# 评分权重
+scoring:
+  technical: 0.60    # 技术分析（更重要）
+  news: 0.20         # 新闻情绪
+  fund_flow: 0.15    # 资金流向（重要）
+  sector: 0.05       # 板块联动
+
+# 风险控制
+risk_control:
+  exclude_st: true
+  max_limit_up_days: 1          # 允许1个涨停
+  max_bias: 15.0                # 允许更高乖离率
+  max_volume_ratio: 20.0        # 允许更大量比
+  time_window: "09:30-15:00"    # 全天可操作
+
+# 持仓周期（天）
+holding_period: 5
+
+# 策略说明
+notes: |
+  趋势突破策略要点：
+  1. 突破前期高点或关键阻力位
+  2. 放量突破（量比>2）
+  3. 技术面强势（MA5>MA10>MA20）
+  4. 主力资金净流入
+  5. 持有3-5天，看趋势延续
+  6. 止损-5%，止盈+10%
