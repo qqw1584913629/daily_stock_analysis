@@ -89,6 +89,15 @@ class OvernightScreener:
         self.mv_min = getattr(self.config, 'overnight_mv_min', 50.0)
         self.mv_max = getattr(self.config, 'overnight_mv_max', 200.0)
 
+        # 全市场扫描专用阈值（优先使用 market_scan_*，回退到 overnight_*）
+        self.market_scan_gain_min = getattr(self.config, 'market_scan_gain_min', None) or self.gain_min
+        self.market_scan_gain_max = getattr(self.config, 'market_scan_gain_max', None) or self.gain_max
+        self.market_scan_volume_ratio_min = getattr(self.config, 'market_scan_volume_ratio_min', None) or self.volume_ratio_min
+        self.market_scan_turnover_min = getattr(self.config, 'market_scan_turnover_min', None) or self.turnover_min
+        self.market_scan_turnover_max = getattr(self.config, 'market_scan_turnover_max', None) or self.turnover_max
+        self.market_scan_mv_min = getattr(self.config, 'market_scan_mv_min', None) or self.mv_min
+        self.market_scan_mv_max = getattr(self.config, 'market_scan_mv_max', None) or self.mv_max
+
         logger.info(f"一夜持股法筛选器初始化完成")
         logger.info(f"筛选参数: 涨幅[{self.gain_min}%-{self.gain_max}%], "
                    f"量比>={self.volume_ratio_min}, "
@@ -186,77 +195,12 @@ class OvernightScreener:
 
     def _get_all_stock_quotes(self) -> List[UnifiedRealtimeQuote]:
         """
-        Fetch real-time quotes for all A-share stocks via AkshareFetcher,
-        reusing the shared 20-minute _realtime_cache to avoid redundant requests.
+        Fetch real-time quotes for all A-share stocks via DataFetcherManager.
 
         Returns:
             List of UnifiedRealtimeQuote objects
         """
-        from data_provider.realtime_types import UnifiedRealtimeQuote, RealtimeSource
-        from data_provider.akshare_fetcher import AkshareFetcher
-
-        # Locate the AkshareFetcher instance held by fetcher_manager
-        akshare_fetcher = None
-        for f in self.fetcher_manager._fetchers:
-            if isinstance(f, AkshareFetcher):
-                akshare_fetcher = f
-                break
-
-        if akshare_fetcher is None:
-            logger.error("AkshareFetcher not found in fetcher_manager")
-            return []
-
-        df = akshare_fetcher.get_all_realtime_quotes_df()
-
-        if df is None or df.empty:
-            logger.error("get_all_realtime_quotes_df returned empty data")
-            return []
-
-        logger.info(f"Full-market DataFrame: {len(df)} rows")
-
-        def safe_float(value, default=0.0):
-            if value is None or value == '' or value == '-':
-                return default
-            try:
-                return float(value)
-            except (ValueError, TypeError):
-                return default
-
-        quotes = []
-        for _, row in df.iterrows():
-            try:
-                code = str(row.get('代码', ''))
-                name = str(row.get('名称', ''))
-                price = safe_float(row.get('最新价'))
-                change_pct = safe_float(row.get('涨跌幅'))
-                volume_ratio = safe_float(row.get('量比'))
-                turnover_rate = safe_float(row.get('换手率'))
-                circ_mv = safe_float(row.get('流通市值'))
-
-                if not code or not name or price <= 0:
-                    continue
-
-                if 'ST' in name or 'st' in name:
-                    continue
-
-                quote = UnifiedRealtimeQuote(
-                    code=code,
-                    name=name,
-                    source=RealtimeSource.AKSHARE_EM,
-                    price=price,
-                    change_pct=change_pct,
-                    volume_ratio=volume_ratio,
-                    turnover_rate=turnover_rate,
-                    circ_mv=circ_mv,
-                )
-                quotes.append(quote)
-
-            except Exception as e:
-                logger.debug(f"Failed to parse quote row: {e}")
-                continue
-
-        logger.info(f"Parsed {len(quotes)} valid stock quotes")
-        return quotes
+        return self.fetcher_manager.get_all_realtime_quotes()
 
     def _step1_filter_by_gain(self, quotes: List[UnifiedRealtimeQuote]) -> List[UnifiedRealtimeQuote]:
         """
@@ -689,22 +633,15 @@ class OvernightScreener:
         weights = {}
         total = 0.0
 
-        try:
-            for part in weights_str.split(','):
+        for part in weights_str.split(','):
+            try:
                 key, value = part.strip().split(':')
                 weights[key.strip()] = float(value.strip())
                 total += weights[key.strip()]
+            except Exception:
+                pass
 
-            # Normalize to sum=1.0
-            if total > 0:
-                for key in weights:
-                    weights[key] = weights[key] / total
-
-        except Exception as e:
-            logger.warning(f"Failed to parse score weights '{weights_str}': {e}, using defaults")
-            weights = {'tech': 0.5, 'news': 0.3, 'fund': 0.1, 'sector': 0.1}
-
-        # Ensure required keys exist with defaults
+        # Ensure required keys exist with defaults (BEFORE normalization)
         if 'tech' not in weights:
             weights['tech'] = 0.5
         if 'news' not in weights:
@@ -713,6 +650,14 @@ class OvernightScreener:
             weights['fund'] = 0.1
         if 'sector' not in weights:
             weights['sector'] = 0.1
+
+        # Recalculate total after injecting defaults
+        total = sum(weights.values())
+
+        # Normalize to sum=1.0
+        if total > 0:
+            for key in weights:
+                weights[key] = weights[key] / total
 
         return weights
 
@@ -737,9 +682,42 @@ class OvernightScreener:
         logger.info("开始全市场股票扫描和评分")
         logger.info("=" * 60)
 
+        # Read market_scan thresholds from config (fall back to method defaults)
+        min_score = getattr(self.config, 'market_scan_min_score', min_score)
+        top_n = getattr(self.config, 'market_scan_top_n', top_n)
+
         # Phase 1: 快速筛选（可选）
         if use_phase1_filter:
-            candidates = self._phase1_quick_filter()
+            # Temporarily apply market_scan-specific thresholds
+            _saved = {
+                'gain_min': self.gain_min,
+                'gain_max': self.gain_max,
+                'volume_ratio_min': self.volume_ratio_min,
+                'turnover_min': self.turnover_min,
+                'turnover_max': self.turnover_max,
+                'mv_min': self.mv_min,
+                'mv_max': self.mv_max,
+            }
+            self.gain_min = self.market_scan_gain_min
+            self.gain_max = self.market_scan_gain_max
+            self.volume_ratio_min = self.market_scan_volume_ratio_min
+            self.turnover_min = self.market_scan_turnover_min
+            self.turnover_max = self.market_scan_turnover_max
+            self.mv_min = self.market_scan_mv_min
+            self.mv_max = self.market_scan_mv_max
+
+            try:
+                candidates = self._phase1_quick_filter()
+            finally:
+                # Restore original thresholds
+                self.gain_min = _saved['gain_min']
+                self.gain_max = _saved['gain_max']
+                self.volume_ratio_min = _saved['volume_ratio_min']
+                self.turnover_min = _saved['turnover_min']
+                self.turnover_max = _saved['turnover_max']
+                self.mv_min = _saved['mv_min']
+                self.mv_max = _saved['mv_max']
+
             logger.info(f"Phase 1 筛选完成：{len(candidates)} 只候选股票")
         else:
             # 不筛选，直接获取全市场

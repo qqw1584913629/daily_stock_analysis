@@ -31,6 +31,7 @@ from tenacity import (
 )
 
 from src.data.stock_mapping import STOCK_NAME_MAP
+from .realtime_types import UnifiedRealtimeQuote
 
 # 配置日志
 logger = logging.getLogger(__name__)
@@ -864,6 +865,114 @@ class DataFetcherManager:
                     setattr(primary, f, val)
                     filled.append(f)
         return filled
+
+    def get_all_realtime_quotes(self, region: str = "cn") -> List[UnifiedRealtimeQuote]:
+        """
+        Get real-time quotes for all stocks in the specified market.
+
+        Finds the AkshareFetcher from the managed fetchers, calls its
+        get_all_realtime_quotes_df() method (which internally caches the raw
+        DataFrame for 20 minutes), and parses the result into a list of
+        UnifiedRealtimeQuote objects.
+
+        The parsed result list is also cached locally (same TTL as the
+        underlying DataFrame cache) to avoid repeated parsing overhead.
+
+        Args:
+            region: Market region, "cn" for A-share market
+
+        Returns:
+            List of UnifiedRealtimeQuote objects. Empty list on failure.
+        """
+        # Only CN market is supported for now.
+        if region != "cn":
+            logger.warning(f"[get_all_realtime_quotes] Unsupported region: {region}")
+            return []
+
+        from .realtime_types import UnifiedRealtimeQuote, RealtimeSource, safe_float
+
+        # Lazy-init local result cache
+        if not hasattr(self, '_all_realtime_quotes_cache'):
+            self._all_realtime_quotes_cache: Dict[str, Any] = {
+                'data': None,
+                'timestamp': 0,
+                'ttl': 1200,  # 20 minutes, matching AkshareFetcher's own cache
+            }
+        cache = self._all_realtime_quotes_cache
+        now = time.time()
+
+        # Check local parsed-result cache
+        if cache['data'] is not None and (now - cache['timestamp']) < cache['ttl']:
+            logger.debug(
+                f"[get_all_realtime_quotes] 缓存命中 - "
+                f"{len(cache['data'])} 条, 年龄 {int(now - cache['timestamp'])}s"
+            )
+            return cache['data']
+
+        # Find AkshareFetcher
+        akshare_fetcher = None
+        for f in self._fetchers:
+            if f.name == "AkshareFetcher":
+                akshare_fetcher = f
+                break
+
+        if akshare_fetcher is None:
+            logger.error("[get_all_realtime_quotes] AkshareFetcher not found in fetcher_manager")
+            return []
+
+        if not hasattr(akshare_fetcher, 'get_all_realtime_quotes_df'):
+            logger.error("[get_all_realtime_quotes] AkshareFetcher has no get_all_realtime_quotes_df()")
+            return []
+
+        try:
+            df = akshare_fetcher.get_all_realtime_quotes_df()
+        except Exception as e:
+            logger.error(f"[get_all_realtime_quotes] get_all_realtime_quotes_df() failed: {e}")
+            return []
+
+        if df is None or df.empty:
+            logger.error("[get_all_realtime_quotes] get_all_realtime_quotes_df returned empty data")
+            return []
+
+        logger.info(f"[get_all_realtime_quotes] 全市场行情 DataFrame: {len(df)} 行")
+
+        quotes: List[UnifiedRealtimeQuote] = []
+        for _, row in df.iterrows():
+            try:
+                code = str(row.get('代码', ''))
+                name = str(row.get('名称', ''))
+                price = safe_float(row.get('最新价'), default=0.0)
+                change_pct = safe_float(row.get('涨跌幅'), default=0.0)
+                volume_ratio = safe_float(row.get('量比'), default=0.0)
+                turnover_rate = safe_float(row.get('换手率'), default=0.0)
+                circ_mv = safe_float(row.get('流通市值'), default=0.0)
+
+                if not code or not name or price <= 0:
+                    continue
+
+                quote = UnifiedRealtimeQuote(
+                    code=code,
+                    name=name,
+                    source=RealtimeSource.AKSHARE_EM,
+                    price=price,
+                    change_pct=change_pct,
+                    volume_ratio=volume_ratio,
+                    turnover_rate=turnover_rate,
+                    circ_mv=circ_mv,
+                )
+                quotes.append(quote)
+
+            except Exception as e:
+                logger.debug(f"[get_all_realtime_quotes] 解析行情行失败: {e}")
+                continue
+
+        logger.info(f"[get_all_realtime_quotes] 解析完成: {len(quotes)} 只有效股票")
+
+        # Update cache
+        cache['data'] = quotes
+        cache['timestamp'] = now
+
+        return quotes
 
     def get_chip_distribution(self, stock_code: str):
         """

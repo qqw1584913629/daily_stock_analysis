@@ -109,7 +109,7 @@ class SectorAnalyzer:
             for sector in sectors:
                 sector_data = sector_rankings[sector_rankings['板块名称'] == sector]
                 if not sector_data.empty:
-                    rank = len(sector_rankings) - sector_data.index[0]  # Higher index = better rank
+                    rank = sector_data.index[0] + 1  # index 0 = rank 1 = strongest sector
                     change_pct = float(sector_data.iloc[0].get('涨跌幅', 0))
 
                     if rank < best_rank:

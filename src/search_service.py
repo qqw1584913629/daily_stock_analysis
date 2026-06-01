@@ -1569,6 +1569,67 @@ class SearchService:
         
         return "\n".join(lines)
     
+    def search(
+        self,
+        query: str,
+        max_results: int = 5,
+        days: int = 7,
+    ) -> SearchResponse:
+        """
+        Generic search method that iterates available providers.
+
+        Args:
+            query: Search query
+            max_results: Maximum results to return
+            days: Max age of results in days
+
+        Returns:
+            SearchResponse with aggregated results
+        """
+        if not self.is_available:
+            return SearchResponse(
+                query=query,
+                results=[],
+                provider="None",
+                success=False,
+                error_message="No search API keys configured",
+            )
+
+        seen_urls = set()
+        all_results = []
+        used_provider = None
+
+        for provider in self._providers:
+            if not provider.is_available:
+                continue
+            try:
+                response = provider.search(query, max_results=max_results, days=days)
+                if response.success and response.results:
+                    for result in response.results:
+                        if result.url not in seen_urls:
+                            seen_urls.add(result.url)
+                            all_results.append(result)
+                    used_provider = provider.name
+                    break
+            except Exception:
+                continue
+
+        if all_results and used_provider:
+            return SearchResponse(
+                query=query,
+                results=all_results[:max_results],
+                provider=used_provider,
+                success=True,
+            )
+
+        return SearchResponse(
+            query=query,
+            results=[],
+            provider="None",
+            success=False,
+            error_message="No search results from any provider",
+        )
+
     def batch_search(
         self,
         stocks: List[Dict[str, str]],

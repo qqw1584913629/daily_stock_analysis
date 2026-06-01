@@ -32,7 +32,7 @@ class QuantDataFetcher:
 
         # 检查缓存（基本面数据缓存1天）
         if cache_key in self._cache:
-            cache_age = (datetime.now() - self._cache_time[cache_key]).seconds
+            cache_age = (datetime.now() - self._cache_time[cache_key]).total_seconds()
             if cache_age < 86400:  # 24小时
                 return self._cache[cache_key]
 
@@ -104,7 +104,7 @@ class QuantDataFetcher:
 
         # 检查缓存（资金流数据缓存10分钟）
         if cache_key in self._cache:
-            cache_age = (datetime.now() - self._cache_time[cache_key]).seconds
+            cache_age = (datetime.now() - self._cache_time[cache_key]).total_seconds()
             if cache_age < 600:  # 10分钟
                 return self._cache[cache_key]
 

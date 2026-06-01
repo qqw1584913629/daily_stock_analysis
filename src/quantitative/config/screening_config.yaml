@@ -11,6 +11,16 @@ pre_filter:
     min: -2.0    # 最小涨跌幅（%）
     max: 9.9     # 最大涨跌幅（%），避免涨停
 
+risk_gate:
+  max_single_day_change_pct: 9.8
+  max_volume_ratio: 10.0
+  max_turnover_rate: 25.0
+
+final_filter:
+  min_risk_score: 40
+  min_sector_score: 50
+  min_capital_score: 5
+
 # 因子阈值
 factor_thresholds:
   technical:

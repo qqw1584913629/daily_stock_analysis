@@ -1,9 +1,35 @@
 # 因子权重配置
 weights:
-  technical: 0.35      # 技术面
-  fundamental: 0.25    # 基本面
-  capital: 0.20        # 资金面
-  sentiment: 0.20      # 新闻面
+  technical: 0.30      # 技术面
+  fundamental: 0.18    # 基本面
+  capital: 0.18        # 资金面
+  sentiment: 0.05      # 新闻面
+  sector: 0.15         # 板块/相对强度
+  risk: 0.14           # 风险分
+
+# 市场状态自适应权重
+regime_weights:
+  bull:
+    technical: 0.36
+    fundamental: 0.14
+    capital: 0.20
+    sentiment: 0.04
+    sector: 0.16
+    risk: 0.10
+  range:
+    technical: 0.30
+    fundamental: 0.18
+    capital: 0.18
+    sentiment: 0.05
+    sector: 0.15
+    risk: 0.14
+  bear:
+    technical: 0.24
+    fundamental: 0.22
+    capital: 0.18
+    sentiment: 0.06
+    sector: 0.16
+    risk: 0.14
 
 # 技术因子权重（总和=1.0）
 technical_factors:

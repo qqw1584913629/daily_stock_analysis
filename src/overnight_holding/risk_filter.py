@@ -92,29 +92,33 @@ class RiskFilter:
 
     def check_time_window(self, current_time: Optional[datetime] = None) -> bool:
         """
-        Check if current time is within trading window
+        Check if current time is within the configured trading window.
 
         Args:
             current_time: Current time, defaults to now
 
         Returns:
-            True if within window, False otherwise
+            True if within window, False otherwise.
         """
         if not self.enabled:
+            logger.info("[OK] Risk filter disabled, skipping time window check")
             return True
 
-        if current_time is None:
-            current_time = datetime.now()
+        now = current_time or datetime.now()
+        current_t = now.time()
 
-        current = current_time.time()
-
-        if self.window_start <= current <= self.window_end:
-            logger.info(f"[OK] Time check passed: {current.strftime('%H:%M')} within {self.time_window}")
+        if self.start_time <= current_t <= self.end_time:
+            logger.info(
+                f"[OK] Time window check passed: {current_t.strftime('%H:%M')} "
+                f"in [{self.start_time.strftime('%H:%M')}-{self.end_time.strftime('%H:%M')}]"
+            )
             return True
-        else:
-            logger.warning(f"[FAIL] Time check failed: {current.strftime('%H:%M')} outside {self.time_window}")
-            logger.warning(f"  Overnight holding strategy should only run during {self.time_window}")
-            return False
+
+        logger.info(
+            f"[SKIP] Outside trading window: {current_t.strftime('%H:%M')} "
+            f"not in [{self.start_time.strftime('%H:%M')}-{self.end_time.strftime('%H:%M')}]"
+        )
+        return False
 
     def check_stock(
         self,

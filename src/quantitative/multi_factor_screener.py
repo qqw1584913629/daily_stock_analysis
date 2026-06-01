@@ -67,18 +67,10 @@ class MultiFactorScreener:
         self,
         include_fundamental: bool = True,
         include_sentiment: bool = False,
-        max_workers: int = 3  # 降低并发数，避免API限流
+        max_workers: int = 3
     ) -> str:
         """
         执行完整选股流程
-
-        Args:
-            include_fundamental: 是否包含基本面分析（盘中可关闭以提速）
-            include_sentiment: 是否包含情绪分析（耗时，仅收盘后建议开启）
-            max_workers: 并发线程数
-
-        Returns:
-            Markdown格式报告
         """
         logger.info("=" * 60)
         logger.info("开始多因子量化选股")
@@ -86,7 +78,6 @@ class MultiFactorScreener:
         logger.info(f"情绪分析: {'开启' if include_sentiment else '关闭'}")
         logger.info("=" * 60)
 
-        # Phase 1: 快速预筛选
         candidates = self._phase1_quick_filter()
         if not candidates:
             logger.warning("预筛选后无候选股票")
@@ -94,7 +85,13 @@ class MultiFactorScreener:
 
         logger.info(f"预筛选完成，候选股票: {len(candidates)} 只")
 
-        # Phase 2: 并发因子计算
+        candidates = self._apply_risk_gate(candidates)
+        if not candidates:
+            logger.warning("风险门槛过滤后无候选股票")
+            return "# 多因子量化选股报告\n\n**无符合条件的股票**"
+
+        logger.info(f"风险门槛过滤后候选股票: {len(candidates)} 只")
+
         factor_scores = self._phase2_calculate_factors(
             candidates,
             include_fundamental,
@@ -108,20 +105,24 @@ class MultiFactorScreener:
 
         logger.info(f"因子计算完成，有效股票: {len(factor_scores)} 只")
 
-        # Phase 3: 因子标准化与加权
-        results = self._phase3_normalize_and_score(factor_scores)
+        regime = self._detect_market_regime()
+        weights_override = self.normalizer.get_weights_for_regime(regime)
+        normalized = self.normalizer.normalize_factors(factor_scores)
+        results = self.normalizer.calculate_composite_score(normalized, weights_override)
 
-        # Phase 4: 排序输出
+        results = [r for r in results if self._passes_final_confirmation(r)]
+        if not results:
+            logger.warning("最终确认过滤后无候选股票")
+            return "# 多因子量化选股报告\n\n**无符合条件的股票**"
+
         results = sorted(results, key=lambda x: x['composite_score'], reverse=True)
         top_n = self.screening_config['output']['top_n']
         results = results[:top_n]
 
-        logger.info(f"选股完成，TOP {len(results)} 只股票")
+        logger.info(f"选股完成，TOP {len(results)} 只股票，市场状态={regime or 'default'}")
 
-        # 生成报告
         mode = "full" if include_fundamental else "quick"
         report = self.report_generator.generate_markdown_report(results, mode)
-
         return report
 
     def _phase1_quick_filter(self) -> List[UnifiedRealtimeQuote]:
@@ -133,8 +134,8 @@ class MultiFactorScreener:
         """
         logger.info("Phase 1: 快速预筛选...")
 
-        # 获取全市场行情（复用OvernightScreener的方法）
-        all_quotes = self._get_all_stock_quotes()
+        # 获取全市场行情（通过 DataFetcherManager 统一接口）
+        all_quotes = self.fetcher_manager.get_all_realtime_quotes()
         if not all_quotes:
             logger.error("无法获取市场行情")
             return []
@@ -156,25 +157,24 @@ class MultiFactorScreener:
 
     def _check_basic_conditions(self, quote: UnifiedRealtimeQuote, cfg: Dict) -> bool:
         """检查基础筛选条件"""
-        # 排除ST股票
-        if 'ST' in quote.name or '*' in quote.name:
+        if not quote.name:
+            return False
+        if 'ST' in quote.name.upper() or '*' in quote.name:
             return False
 
-        # 流通市值（circ_mv单位是元，配置文件单位是亿）
         circ_mv_yi = quote.circ_mv / 100000000 if quote.circ_mv else 0
         if circ_mv_yi < cfg['market_cap']['min'] or circ_mv_yi > cfg['market_cap']['max']:
             return False
 
-        # 换手率
-        if quote.turnover_rate < cfg['turnover_rate']['min']:
-            return False
+        turnover_rate = quote.turnover_rate if quote.turnover_rate is not None else 0
+        volume_ratio = quote.volume_ratio if quote.volume_ratio is not None else 0
+        change_pct = quote.change_pct if quote.change_pct is not None else 0
 
-        # 量比
-        if quote.volume_ratio < cfg['volume_ratio']['min']:
+        if turnover_rate < cfg['turnover_rate']['min']:
             return False
-
-        # 涨跌幅
-        if quote.change_pct < cfg['change_pct']['min'] or quote.change_pct > cfg['change_pct']['max']:
+        if volume_ratio < cfg['volume_ratio']['min']:
+            return False
+        if change_pct < cfg['change_pct']['min'] or change_pct > cfg['change_pct']['max']:
             return False
 
         return True
@@ -231,12 +231,10 @@ class MultiFactorScreener:
     ) -> Optional[Dict]:
         """计算单只股票的因子得分"""
         try:
-            # 获取日线数据（返回tuple: (df, source)）
             result = self.fetcher_manager.get_daily_data(quote.code, days=60)
             if result is None:
                 return None
 
-            # 解包tuple
             if isinstance(result, tuple):
                 df_daily, source = result
             else:
@@ -249,131 +247,118 @@ class MultiFactorScreener:
                 'code': quote.code,
                 'name': quote.name,
                 'technical_score': 0,
-                'fundamental_score': 0,
+                'fundamental_score': None,
                 'capital_score': 0,
-                'sentiment_score': 0,
+                'sentiment_score': None if not include_sentiment else 0,
             }
 
-            # 技术因子（必算）
             result['technical_score'] = self.factor_calculator.calculate_technical_score(
                 quote.code, df_daily
             )
 
-            # 基本面因子（可选）
             if include_fundamental:
                 result['fundamental_score'] = self.factor_calculator.calculate_fundamental_score(
                     quote.code
                 )
 
-            # 资金流因子（必算）
             result['capital_score'] = self.factor_calculator.calculate_capital_score(
                 quote.code
             )
 
-            # 情绪因子（可选）
             if include_sentiment:
                 result['sentiment_score'] = self.factor_calculator.calculate_sentiment_score(
                     quote.code
                 )
-            else:
-                result['sentiment_score'] = 50  # 中性得分
 
+            result['sector_score'] = self._calculate_sector_score(quote)
+            result['risk_score'] = self._calculate_risk_score(quote)
+            result['regime'] = self._detect_market_regime()
             return result
 
         except Exception as e:
             logger.warning(f"计算{quote.code}因子失败: {e}")
             return None
 
-    def _phase3_normalize_and_score(self, factor_scores: List[Dict]) -> List[Dict]:
-        """
-        Phase 3: 因子标准化与加权评分
+    def _apply_risk_gate(self, quotes: List[UnifiedRealtimeQuote]) -> List[UnifiedRealtimeQuote]:
+        gate = self.screening_config.get('risk_gate', {})
+        if not gate:
+            return quotes
 
-        Args:
-            factor_scores: 原始因子得分
-
-        Returns:
-            标准化后的结果
-        """
-        logger.info("Phase 3: 因子标准化与加权评分...")
-
-        # 标准化
-        normalized = self.normalizer.normalize_factors(factor_scores)
-
-        # 计算综合得分
-        results = self.normalizer.calculate_composite_score(normalized)
-
-        return results
-
-    def _get_all_stock_quotes(self) -> List[UnifiedRealtimeQuote]:
-        """
-        Fetch real-time quotes for all A-share stocks via AkshareFetcher,
-        reusing the shared 20-minute _realtime_cache.
-
-        Returns:
-            List of UnifiedRealtimeQuote objects
-        """
-        from data_provider.realtime_types import UnifiedRealtimeQuote, RealtimeSource
-        from data_provider.akshare_fetcher import AkshareFetcher
-
-        akshare_fetcher = None
-        for f in self.fetcher_manager._fetchers:
-            if isinstance(f, AkshareFetcher):
-                akshare_fetcher = f
-                break
-
-        if akshare_fetcher is None:
-            logger.error("AkshareFetcher not found in fetcher_manager")
-            return []
-
-        df = akshare_fetcher.get_all_realtime_quotes_df()
-
-        if df is None or df.empty:
-            logger.error("get_all_realtime_quotes_df returned empty data")
-            return []
-
-        logger.info(f"Full-market DataFrame: {len(df)} rows")
-
-        def safe_float(value, default=0.0):
-            if value is None or value == '' or value == '-':
-                return default
-            try:
-                return float(value)
-            except (ValueError, TypeError):
-                return default
-
-        quotes = []
-        for _, row in df.iterrows():
-            try:
-                code = str(row.get('代码', ''))
-                name = str(row.get('名称', ''))
-                price = safe_float(row.get('最新价'))
-                change_pct = safe_float(row.get('涨跌幅'))
-                volume_ratio = safe_float(row.get('量比'))
-                turnover_rate = safe_float(row.get('换手率'))
-                circ_mv = safe_float(row.get('流通市值'))
-
-                if not code or not name or price <= 0:
-                    continue
-
-                quote = UnifiedRealtimeQuote(
-                    code=code,
-                    name=name,
-                    source=RealtimeSource.AKSHARE_EM,
-                    price=price,
-                    change_pct=change_pct,
-                    volume_ratio=volume_ratio,
-                    turnover_rate=turnover_rate,
-                    circ_mv=circ_mv,
-                )
-                quotes.append(quote)
-
-            except Exception as e:
-                logger.debug(f"Failed to parse quote row: {e}")
+        filtered = []
+        for quote in quotes:
+            if quote.name and ('ST' in quote.name.upper() or '*' in quote.name):
                 continue
 
-        logger.info(f"Parsed {len(quotes)} valid stock quotes")
-        return quotes
+            change_pct = quote.change_pct if quote.change_pct is not None else 0
+            volume_ratio = quote.volume_ratio if quote.volume_ratio is not None else 0
+            turnover_rate = quote.turnover_rate if quote.turnover_rate is not None else 0
 
+            if change_pct >= gate.get('max_single_day_change_pct', 9.8):
+                continue
+            if volume_ratio >= gate.get('max_volume_ratio', 10.0):
+                continue
+            if turnover_rate > gate.get('max_turnover_rate', 25.0):
+                continue
+
+            filtered.append(quote)
+
+        return filtered
+
+    def _passes_final_confirmation(self, row: Dict) -> bool:
+        final_filter = self.screening_config.get('final_filter', {})
+        if row.get('risk_score', 0) < final_filter.get('min_risk_score', 40):
+            return False
+        if row.get('sector_score', 0) < final_filter.get('min_sector_score', 50):
+            return False
+        if row.get('capital_score', 0) < final_filter.get('min_capital_score', 5):
+            return False
+        return True
+
+    def _calculate_sector_score(self, quote: UnifiedRealtimeQuote) -> float:
+        change_pct = quote.change_pct if quote.change_pct is not None else 0
+        volume_ratio = quote.volume_ratio if quote.volume_ratio is not None else 0
+        turnover_rate = quote.turnover_rate if quote.turnover_rate is not None else 0
+
+        score = 50.0
+        if 0.5 <= change_pct <= 5:
+            score += 15
+        elif change_pct > 7:
+            score -= 10
+        if 1.2 <= volume_ratio <= 4:
+            score += 15
+        elif volume_ratio > 8:
+            score -= 10
+        if 3 <= turnover_rate <= 12:
+            score += 15
+        elif turnover_rate > 20:
+            score -= 10
+        return max(0.0, min(100.0, score))
+
+    def _calculate_risk_score(self, quote: UnifiedRealtimeQuote) -> float:
+        change_pct = quote.change_pct if quote.change_pct is not None else 0
+        volume_ratio = quote.volume_ratio if quote.volume_ratio is not None else 0
+        turnover_rate = quote.turnover_rate if quote.turnover_rate is not None else 0
+
+        score = 100.0
+        if change_pct >= 7:
+            score -= 30
+        elif change_pct <= -1:
+            score -= 10
+        if volume_ratio >= 8:
+            score -= 25
+        elif volume_ratio < 0.8:
+            score -= 10
+        if turnover_rate >= 15:
+            score -= 20
+        elif turnover_rate < 2:
+            score -= 10
+        return max(0.0, score)
+
+    def _detect_market_regime(self) -> str:
+        try:
+            return getattr(self.config, 'market_regime', None) or 'range'
+        except Exception:
+            return 'range'
 
 def main():
     """命令行入口"""

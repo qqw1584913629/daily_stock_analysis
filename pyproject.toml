@@ -26,3 +26,14 @@ skip = [".git", "__pycache__", ".env", "venv", ".venv"]
 [tool.bandit]
 exclude_dirs = ["tests", "test_*.py"]
 skips = ["B101"]  # assert 语句在测试中是允许的
+
+[tool.pytest.ini_options]
+markers = [
+    "unit: 无外部依赖的快速单元测试",
+    "integration: 需要数据库或本地服务的集成测试",
+    "network: 需要实时网络连接的测试",
+    "slow: 执行时间较长的测试",
+]
+testpaths = ["tests"]
+filterwarnings = ["ignore::DeprecationWarning"]
+log_cli_level = "WARNING"

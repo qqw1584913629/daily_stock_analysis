@@ -4,7 +4,7 @@
 """
 
 import logging
-from typing import Dict, List
+from typing import Dict, List, Optional
 import numpy as np
 import yaml
 import os
@@ -26,6 +26,7 @@ class FactorNormalizer:
             self.config = yaml.safe_load(f)
 
         self.weights = self.config['weights']
+        self.regime_weights = self.config.get('regime_weights', {})
 
     def normalize_factors(self, factor_data: List[Dict]) -> List[Dict]:
         """
@@ -40,47 +41,94 @@ class FactorNormalizer:
         if not factor_data:
             return []
 
-        # 收集所有因子的原始值
-        factor_keys = ['technical_score', 'fundamental_score', 'capital_score', 'sentiment_score']
+        factor_keys = [
+            'technical_score',
+            'fundamental_score',
+            'capital_score',
+            'sentiment_score',
+            'sector_score',
+            'risk_score',
+        ]
 
         for key in factor_keys:
-            values = [d.get(key, 0) for d in factor_data]
-            if not values or all(v == 0 for v in values):
+            values = [d.get(key) for d in factor_data if d.get(key) is not None]
+            if len(values) < 2:
                 continue
 
-            # Z-Score标准化
-            mean = np.mean(values)
-            std = np.std(values)
+            values = self._winsorize(values)
+            mean = float(np.mean(values))
+            std = float(np.std(values))
 
             if std > 0:
                 for d in factor_data:
-                    raw_value = d.get(key, 0)
-                    d[f'{key}_normalized'] = (raw_value - mean) / std
+                    raw_value = d.get(key)
+                    if raw_value is None:
+                        d[f'{key}_normalized'] = None
+                    else:
+                        clipped_value = self._clip_value(raw_value, values)
+                        d[f'{key}_normalized'] = (clipped_value - mean) / std
             else:
                 for d in factor_data:
-                    d[f'{key}_normalized'] = 0
+                    if d.get(key) is not None:
+                        d[f'{key}_normalized'] = 0.0
 
         return factor_data
 
-    def calculate_composite_score(self, factor_data: List[Dict]) -> List[Dict]:
+    def calculate_composite_score(
+        self,
+        factor_data: List[Dict],
+        weights_override: Optional[Dict[str, float]] = None,
+    ) -> List[Dict]:
         """
         计算综合得分
 
         Args:
             factor_data: 标准化后的因子数据
+            weights_override: 可选的动态权重覆盖
 
         Returns:
             包含综合得分的因子数据
         """
-        for d in factor_data:
-            # 加权求和（标准化后的值）
-            composite = 0
-            composite += d.get('technical_score_normalized', 0) * self.weights['technical']
-            composite += d.get('fundamental_score_normalized', 0) * self.weights['fundamental']
-            composite += d.get('capital_score_normalized', 0) * self.weights['capital']
-            composite += d.get('sentiment_score_normalized', 0) * self.weights['sentiment']
+        weights = weights_override or self.weights
 
-            # 转换为0-100分制（映射到正态分布）
-            d['composite_score'] = max(0, min(100, 50 + composite * 15))
+        for d in factor_data:
+            composite = 0.0
+            weight_sum = 0.0
+
+            for key, weight in weights.items():
+                norm_key = f'{key}_normalized'
+                value = d.get(norm_key)
+                if value is None:
+                    continue
+                composite += value * weight
+                weight_sum += weight
+
+            if weight_sum > 0:
+                composite = composite / weight_sum
+
+            raw_score = 50.0 + composite * 10.0
+            d['composite_score'] = max(1.0, min(99.0, raw_score))
 
         return factor_data
+
+    def get_weights_for_regime(self, regime: Optional[str] = None) -> Dict[str, float]:
+        """Get configured weights for a market regime."""
+        if not regime:
+            return self.weights
+        return self.regime_weights.get(regime, self.weights)
+
+    @staticmethod
+    def _winsorize(values: List[float], lower_q: float = 0.05, upper_q: float = 0.95) -> List[float]:
+        if len(values) < 2:
+            return values
+        lower = np.quantile(values, lower_q)
+        upper = np.quantile(values, upper_q)
+        return [float(min(max(v, lower), upper)) for v in values]
+
+    @staticmethod
+    def _clip_value(value: float, reference_values: List[float]) -> float:
+        if not reference_values:
+            return float(value)
+        lower = min(reference_values)
+        upper = max(reference_values)
+        return float(min(max(value, lower), upper))
