@@ -258,6 +258,68 @@ def parse_arguments() -> argparse.Namespace:
         help='启用新闻情绪分析（耗时较长）'
     )
 
+    parser.add_argument(
+        '--news-intel',
+        action='store_true',
+        help='启动新闻情报监控服务（持续运行）'
+    )
+
+    parser.add_argument(
+        '--news-intel-once',
+        action='store_true',
+        help='执行一次新闻情报分析（单次运行）'
+    )
+
+    parser.add_argument(
+        '--news-intel-backfill',
+        type=int,
+        metavar='HOURS',
+        help='回填指定小时数的历史新闻'
+    )
+
+    # === Golden Cross / Death Cross ===
+    parser.add_argument(
+        '--golden-cross',
+        action='store_true',
+        help='运行金叉死叉法全市场筛选'
+    )
+
+    parser.add_argument(
+        '--ma-long',
+        type=int,
+        default=None,
+        help='金叉死叉法长期均线周期（默认 10）'
+    )
+
+    parser.add_argument(
+        '--lookback',
+        type=int,
+        default=None,
+        help='金叉死叉检测回溯天数（默认 5）'
+    )
+
+    parser.add_argument(
+        '--golden-min-score',
+        type=float,
+        default=None,
+        help='金叉死叉法最低评分阈值（默认 60）'
+    )
+
+    parser.add_argument(
+        '--golden-top-n',
+        type=int,
+        default=None,
+        help='金叉死叉法返回前 N 只股票（默认 50）'
+    )
+
+    parser.add_argument(
+        '--signal-type',
+        type=str,
+        choices=['golden_cross', 'death_cross', 'all'],
+        default=None,
+        help='信号类型过滤（golden_cross=金叉，death_cross=死叉，all=全部）'
+    )
+
     return parser.parse_args()
 
 
@@ -725,7 +787,102 @@ def main() -> int:
 
             return 0
 
-        # 模式1: 回测
+
+        # 模式：金叉死叉法全市场筛选
+        if getattr(args, 'golden_cross', False):
+            logger.info("模式：金叉死叉法全市场筛选")
+            from src.golden_cross_screener import GoldenCrossScreener
+            from src.notification import NotificationService
+
+            screener = GoldenCrossScreener(config)
+
+            # 应用命令行参数覆盖
+            if args.ma_long is not None:
+                config.golden_cross_ma_long = args.ma_long
+                screener.ma_long = args.ma_long
+            if args.lookback is not None:
+                config.golden_cross_lookback_days = args.lookback
+                screener.lookback_days = args.lookback
+            if args.golden_min_score is not None:
+                config.golden_cross_min_score = args.golden_min_score
+                screener.min_score = args.golden_min_score
+            if args.golden_top_n is not None:
+                config.golden_cross_top_n = args.golden_top_n
+                screener.top_n = args.golden_top_n
+
+            # 执行筛选
+            signals = screener.scan_market()
+
+            if not signals:
+                report = screener.generate_report([])
+            else:
+                # 过滤信号
+                signal_type = args.signal_type if args.signal_type and args.signal_type != 'all' else None
+                filtered_signals = screener.filter_signals(
+                    signals,
+                    min_score=screener.min_score,
+                    top_n=screener.top_n,
+                    signal_type=signal_type
+                )
+                report = screener.generate_report(filtered_signals)
+
+            logger.info(f"\n{report}")
+
+            # 推送通知
+            if not args.no_notify:
+                notifier = NotificationService()
+                if notifier.is_available():
+                    if notifier.send(report):
+                        logger.info("金叉死叉报告已推送")
+                    else:
+                        logger.warning("金叉死叉报告推送失败")
+                else:
+                    logger.warning("通知服务不可用，跳过推送")
+
+            return 0
+
+        # 模式3: 新闻情报监控
+        if args.news_intel or args.news_intel_once or args.news_intel_backfill:
+            logger.info("模式: 新闻情报监控")
+            from src.news_intel.service import NewsIntelService
+            from src.analyzer import get_analyzer
+            from src.storage import get_db
+            from src.notification import NotificationService
+
+            # Initialize components
+            db_manager = get_db()
+            analyzer = get_analyzer()
+            notification_service = NotificationService() if not args.no_notify else None
+
+            # Create service
+            service = NewsIntelService(
+                config=config,
+                db_manager=db_manager,
+                analyzer=analyzer,
+                notification_service=notification_service
+            )
+
+            # Execute based on mode
+            if args.news_intel_backfill:
+                logger.info(f"回填模式: 回填最近 {args.news_intel_backfill} 小时的新闻")
+                signals = service.backfill(args.news_intel_backfill)
+                logger.info(f"回填完成: 生成 {len(signals)} 个信号")
+                return 0
+
+            elif args.news_intel_once:
+                logger.info("单次运行模式")
+                signals = service.run_once()
+                logger.info(f"单次运行完成: 生成 {len(signals)} 个信号")
+                return 0
+
+            else:  # args.news_intel
+                logger.info("持续运行模式")
+                logger.info(f"轮询间隔: {service.poll_interval}s")
+                logger.info("按 Ctrl+C 退出...")
+                service.run()
+                return 0
+
+        # 模式4: 回测
         if getattr(args, 'backtest', False):
             logger.info("模式: 回测")
             from src.services.backtest_service import BacktestService

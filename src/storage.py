@@ -310,6 +310,51 @@ class BacktestResult(Base):
     )
 
 
+class NewsSignal(Base):
+    """
+    新闻信号数据模型
+
+    存储新闻情报分析生成的交易信号
+    """
+    __tablename__ = 'news_signals'
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+
+    # News reference
+    news_id = Column(String(64), nullable=False, unique=True, index=True)
+    title = Column(String(300), nullable=False)
+    source = Column(String(100), nullable=False)
+    published_at = Column(DateTime, nullable=False, index=True)
+    collected_at = Column(DateTime, nullable=False)
+
+    # Analysis results
+    event_type = Column(String(20), nullable=False)  # 政策/财报/行业/突发
+    sentiment = Column(String(20), nullable=False, index=True)  # bullish/bearish/neutral
+    confidence = Column(Float, nullable=False, index=True)  # 0-1
+
+    # Impact scope (stored as JSON)
+    affected_sectors = Column(Text)  # JSON array: ["新能源", "半导体"]
+    affected_stocks = Column(Text)  # JSON array: [{"code": "600519", "name": "贵州茅台", "impact": "positive"}]
+
+    # Impact assessment
+    impact_level = Column(String(20))  # major/moderate/minor
+    time_horizon = Column(String(20))  # short/medium/long
+    reasoning = Column(Text)  # LLM analysis reasoning
+
+    # Notification status
+    notified = Column(Boolean, default=False, index=True)
+    notified_at = Column(DateTime)
+
+    created_at = Column(DateTime, default=datetime.now, index=True)
+
+    __table_args__ = (
+        Index('ix_news_signals_sentiment_confidence', 'sentiment', 'confidence'),
+    )
+
+    def __repr__(self) -> str:
+        return f"<NewsSignal(news_id={self.news_id}, sentiment={self.sentiment}, confidence={self.confidence})>"
+
+
 class BacktestSummary(Base):
     """回测汇总指标（按股票或全局）。"""
 
@@ -728,6 +773,142 @@ class DatabaseManager:
                     desc(func.coalesce(NewsIntel.published_date, NewsIntel.fetched_at)),
                     desc(NewsIntel.fetched_at)
                 )
+                .limit(limit)
+            ).scalars().all()
+
+            return list(results)
+
+    def save_news_signal(self, signal_dict: Dict[str, Any]) -> bool:
+        """
+        Save news signal to database
+
+        Args:
+            signal_dict: Signal data dictionary
+
+        Returns:
+            True if saved successfully
+        """
+        try:
+            signal = NewsSignal(
+                news_id=signal_dict['news_id'],
+                title=signal_dict['title'],
+                source=signal_dict['source'],
+                published_at=signal_dict['published_at'],
+                collected_at=signal_dict['collected_at'],
+                event_type=signal_dict['event_type'],
+                sentiment=signal_dict['sentiment'],
+                confidence=signal_dict['confidence'],
+                affected_sectors=signal_dict.get('affected_sectors', '[]'),
+                affected_stocks=signal_dict.get('affected_stocks', '[]'),
+                impact_level=signal_dict.get('impact_level', 'minor'),
+                time_horizon=signal_dict.get('time_horizon', 'short'),
+                reasoning=signal_dict.get('reasoning', ''),
+                notified=signal_dict.get('notified', False),
+                notified_at=signal_dict.get('notified_at'),
+            )
+
+            with self.get_session() as session:
+                session.add(signal)
+                session.commit()
+                logger.debug(f"Saved news signal: {signal_dict['news_id']}")
+                return True
+
+        except IntegrityError as e:
+            logger.warning(f"News signal already exists: {signal_dict['news_id']}")
+            return False
+        except Exception as e:
+            logger.error(f"Failed to save news signal: {e}")
+            return False
+
+    def get_news_signals_by_stock(
+        self, code: str, cutoff_time: datetime, limit: int = 100
+    ) -> List[NewsSignal]:
+        """
+        Get news signals for a specific stock
+
+        Args:
+            code: Stock code
+            cutoff_time: Only return signals after this time
+            limit: Maximum number of signals
+
+        Returns:
+            List of NewsSignal objects
+        """
+        with self.get_session() as session:
+            results = session.execute(
+                select(NewsSignal)
+                .where(NewsSignal.published_at >= cutoff_time)
+                .order_by(desc(NewsSignal.published_at))
+                .limit(limit * 10)  # Get more to filter by stock
+            ).scalars().all()
+
+            # Filter by stock code (need to parse JSON)
+            filtered = []
+            for signal in results:
+                try:
+                    affected_stocks = json.loads(signal.affected_stocks or '[]')
+                    stock_codes = [s.get('code') for s in affected_stocks if isinstance(s, dict)]
+                    if code in stock_codes:
+                        filtered.append(signal)
+                        if len(filtered) >= limit:
+                            break
+                except Exception as e:
+                    logger.warning(f"Failed to parse affected_stocks: {e}")
+                    continue
+
+            return filtered
+
+    def update_news_signal_notification(
+        self, news_id: str, notified: bool, notified_at: Optional[datetime] = None
+    ) -> bool:
+        """
+        Update notification status of a news signal
+
+        Args:
+            news_id: News signal ID
+            notified: Notification status
+            notified_at: Notification time
+
+        Returns:
+            True if updated successfully
+        """
+        try:
+            with self.get_session() as session:
+                signal = session.execute(
+                    select(NewsSignal).where(NewsSignal.news_id == news_id)
+                ).scalar_one_or_none()
+
+                if signal:
+                    signal.notified = notified
+                    signal.notified_at = notified_at
+                    session.commit()
+                    return True
+                else:
+                    logger.warning(f"News signal not found: {news_id}")
+                    return False
+
+        except Exception as e:
+            logger.error(f"Failed to update news signal notification: {e}")
+            return False
+
+    def get_recent_news(self, hours: int = 24, limit: int = 10000) -> List[NewsIntel]:
+        """
+        Get recent news from news_intel table
+
+        Args:
+            hours: Time window in hours
+            limit: Maximum number of news items
+
+        Returns:
+            List of NewsIntel objects
+        """
+        cutoff_time = datetime.now() - timedelta(hours=hours)
+
+        with self.get_session() as session:
+            results = session.execute(
+                select(NewsIntel)
+                .where(NewsIntel.fetched_at >= cutoff_time)
+                .order_by(desc(NewsIntel.fetched_at))
                 .limit(limit)
             ).scalars().all()
 

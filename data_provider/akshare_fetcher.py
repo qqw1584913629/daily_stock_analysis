@@ -842,30 +842,41 @@ class AkshareFetcher(BaseFetcher):
                 logger.info(f"[缓存未命中] 触发全量刷新 A股实时行情(东财)")
                 last_error: Optional[Exception] = None
                 df = None
-                for attempt in range(1, 3):
+                for attempt in range(1, 4):  # 增加到 3 次重试
                     try:
                         # 防封禁策略
                         self._set_random_user_agent()
                         self._enforce_rate_limit()
 
-                        logger.info(f"[API调用] ak.stock_zh_a_spot_em() 获取A股实时行情... (attempt {attempt}/2)")
+                        logger.info(f"[API调用] ak.stock_zh_a_spot_em() 获取A股实时行情... (attempt {attempt}/3)")
                         import time as _time
                         api_start = _time.time()
 
-                        df = ak.stock_zh_a_spot_em()
+                        # 设置 requests 默认超时
+                        import socket
+                        old_timeout = socket.getdefaulttimeout()
+                        socket.setdefaulttimeout(30)
 
-                        api_elapsed = _time.time() - api_start
-                        logger.info(f"[API返回] ak.stock_zh_a_spot_em 成功: 返回 {len(df)} 只股票, 耗时 {api_elapsed:.2f}s")
-                        circuit_breaker.record_success(source_key)
-                        break
+                        try:
+                            df = ak.stock_zh_a_spot_em()
+                            api_elapsed = _time.time() - api_start
+                            logger.info(f"[API返回] ak.stock_zh_a_spot_em 成功: 返回 {len(df)} 只股票, 耗时 {api_elapsed:.2f}s")
+                            circuit_breaker.record_success(source_key)
+                            break
+                        finally:
+                            socket.setdefaulttimeout(old_timeout)
+
                     except Exception as e:
                         last_error = e
-                        logger.warning(f"[API错误] ak.stock_zh_a_spot_em 获取失败 (attempt {attempt}/2): {e}")
-                        time.sleep(min(2 ** attempt, 5))
+                        logger.warning(f"[API错误] ak.stock_zh_a_spot_em 获取失败 (attempt {attempt}/3): {e}")
+                        wait_time = min(3 ** attempt, 10)
+                        logger.info(f"等待 {wait_time}s 后重试...")
+                        time.sleep(wait_time)
 
                 # 更新缓存：成功缓存数据；失败也缓存空数据，避免同一轮任务对同一接口反复请求
                 if df is None:
                     logger.error(f"[API错误] ak.stock_zh_a_spot_em 最终失败: {last_error}")
+                    logger.error("建议检查：1) 网络连接 2) 东方财富服务器状态 3) 是否被反爬限制")
                     circuit_breaker.record_failure(source_key, str(last_error))
                     df = pd.DataFrame()
                 _realtime_cache['data'] = df
@@ -946,24 +957,37 @@ class AkshareFetcher(BaseFetcher):
             logger.info("[缓存未命中] 触发全量刷新 A股实时行情(东财) via get_all_realtime_quotes_df")
             last_error: Optional[Exception] = None
             df = None
-            for attempt in range(1, 3):
+            for attempt in range(1, 4):  # 增加到 3 次重试
                 try:
                     self._set_random_user_agent()
                     self._enforce_rate_limit()
-                    logger.info(f"[API调用] ak.stock_zh_a_spot_em() (attempt {attempt}/2)")
+                    logger.info(f"[API调用] ak.stock_zh_a_spot_em() (attempt {attempt}/3)")
                     import time as _time
                     t0 = _time.time()
-                    df = ak.stock_zh_a_spot_em()
-                    logger.info(f"[API返回] {len(df)} 只股票, 耗时 {_time.time() - t0:.2f}s")
-                    circuit_breaker.record_success(source_key)
-                    break
+
+                    # 设置 requests 默认超时（akshare 内部使用 requests）
+                    import socket
+                    old_timeout = socket.getdefaulttimeout()
+                    socket.setdefaulttimeout(30)  # 30秒超时
+
+                    try:
+                        df = ak.stock_zh_a_spot_em()
+                        logger.info(f"[API返回] {len(df)} 只股票, 耗时 {_time.time() - t0:.2f}s")
+                        circuit_breaker.record_success(source_key)
+                        break
+                    finally:
+                        socket.setdefaulttimeout(old_timeout)  # 恢复原超时设置
+
                 except Exception as e:
                     last_error = e
-                    logger.warning(f"[API错误] ak.stock_zh_a_spot_em 失败 (attempt {attempt}/2): {e}")
-                    time.sleep(min(2 ** attempt, 5))
+                    logger.warning(f"[API错误] ak.stock_zh_a_spot_em 失败 (attempt {attempt}/3): {e}")
+                    wait_time = min(3 ** attempt, 10)  # 指数退避：3s, 9s
+                    logger.info(f"等待 {wait_time}s 后重试...")
+                    time.sleep(wait_time)
 
             if df is None:
                 logger.error(f"[API错误] ak.stock_zh_a_spot_em 最终失败: {last_error}")
+                logger.error("建议检查：1) 网络连接 2) 东方财富服务器状态 3) 是否被反爬限制")
                 circuit_breaker.record_failure(source_key, str(last_error))
                 df = pd.DataFrame()
 

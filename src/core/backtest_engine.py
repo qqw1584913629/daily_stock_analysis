@@ -43,7 +43,7 @@ class BacktestResultLike(Protocol):
 @dataclass(frozen=True)
 class EvaluationConfig:
     eval_window_days: int
-    neutral_band_pct: float = 2.0
+    neutral_band_pct: float = 3.0  # 原 2.0 放宽至 3.0，减少中性判断
     engine_version: str = "v1"
 
 

@@ -140,7 +140,28 @@ class Config:
     news_max_age_days: int = 3   # 新闻最大时效（天）
     news_max_results: int = 10   # 单次搜索最大新闻数量
     news_comprehensive_max: int = 5  # 综合情报每个维度最大数量
-    bias_threshold: float = 5.0  # 乖离率阈值（%），超过此值提示不追高
+    bias_threshold: float = 8.0  # 乖离率阈值（%），原 5.0 放宽至 8.0，减少不追高的误判
+
+    # === 风控参数配置（止损止盈）===
+    stop_loss_pct: float = 8.0  # 止损百分比（%），原 5.0 放宽至 8.0，避免频繁触发
+    take_profit_pct: float = 15.0  # 止盈百分比（%），原 10.0 放宽至 15.0，让利润奔跑
+    eval_window_days: int = 10  # 回测评估窗口（交易日数）
+    neutral_band_pct: float = 3.0  # 中性判断阈值（%），原 2.0 放宽至 3.0，减少中性判断
+
+    # === News Intelligence Module ===
+    news_intel_enabled: bool = False  # 启用新闻情报模块
+    news_intel_poll_interval: int = 300  # 轮询间隔（秒），默认 5 分钟
+    news_intel_batch_size: int = 20  # 批量处理大小
+    news_intel_confidence_threshold: float = 0.7  # 信号保存阈值
+    news_intel_notify_threshold: float = 0.8  # 推送通知阈值
+    news_intel_level2_threshold: float = 0.6  # Level 2 过滤阈值
+    news_intel_max_llm_calls_per_day: int = 200  # 每日 LLM 调用上限
+    news_intel_use_akshare: bool = True  # 使用 AkShare 采集东财快讯
+    news_intel_use_search: bool = False  # 使用 SearchService 搜索
+    news_intel_search_queries: List[str] = field(default_factory=lambda: ["A股政策", "证监会公告", "行业政策"])
+    news_intel_filter_model: str = "gemini/gemini-1.5-flash"  # 初筛模型（便宜）
+    news_intel_analysis_model: str = "gpt-4o-mini"  # 深度分析模型
+    news_intel_dedup_window_hours: int = 24  # 去重时间窗口（小时）
 
     # === Agent 模式配置 ===
     agent_mode: bool = False
@@ -342,6 +363,22 @@ class Config:
     overnight_volume_ratio_min: float = 1.0
     overnight_turnover_min: float = 5.0
     overnight_turnover_max: float = 10.0
+
+    # === 选股池优化配置 ===
+    # 黑名单股票列表（逗号分隔），用于排除表现差的股票
+    stock_blacklist: List[str] = field(default_factory=lambda: [s.strip() for s in os.getenv('STOCK_BLACKLIST', '').split(',') if s.strip()])
+    # 基本面筛选阈值
+    min_market_cap: float = 50.0  # 最小市值（亿）
+    min_pe_ratio: float = 0.0     # 最小市盈率（0 表示不限制）
+    max_pe_ratio: float = 100.0   # 最大市盈率
+    min_pb_ratio: float = 0.0     # 最小市净率
+    max_pb_ratio: float = 20.0    # 最大市净率
+    min_revenue_growth: float = -50.0  # 最小营收增长率（%）
+    min_profit_growth: float = -100.0  # 最小净利润增长率（%）
+    # 连续亏损排除：排除连续 N 年亏损的股票
+    exclude_continuous_loss_years: int = 2
+    # 大盘趋势敏感度：0=忽略大盘，1=高度敏感
+    market_trend_sensitivity: float = 0.7
     overnight_mv_min: float = 50.0
     overnight_mv_max: float = 200.0
     overnight_screen_time: str = "14:30"
@@ -349,6 +386,16 @@ class Config:
     overnight_backtest_days: int = 90
     overnight_backtest_capital: float = 100000.0
     overnight_intraday_source: str = "efinance"
+
+    # === 金叉死叉法配置 ===
+    golden_cross_ma_short: int = 5  # 短期均线周期
+    golden_cross_ma_long: int = 10  # 长期均线周期（10 或 20）
+    golden_cross_lookback_days: int = 20  # 检测最近 N 日的交叉（建议 20-30 日）
+    golden_cross_bias_threshold: float = 5.0  # 乖离率上限（%），避免追高
+    golden_cross_min_score: float = 60.0  # 最低评分阈值
+    golden_cross_top_n: int = 50  # 返回前 N 只股票
+    golden_cross_max_workers: int = 10  # 并发线程数
+    golden_cross_enabled: bool = True  # 是否启用
 
     # === 全市场扫描配置 ===
     market_scan_enabled: bool = True
@@ -642,7 +689,25 @@ class Config:
             news_max_age_days=max(1, int(os.getenv('NEWS_MAX_AGE_DAYS', '3'))),
             news_max_results=max(1, int(os.getenv('NEWS_MAX_RESULTS', '10'))),
             news_comprehensive_max=max(1, int(os.getenv('NEWS_COMPREHENSIVE_MAX', '5'))),
-            bias_threshold=max(1.0, float(os.getenv('BIAS_THRESHOLD', '5.0'))),
+            bias_threshold=max(1.0, float(os.getenv('BIAS_THRESHOLD', '8.0'))),  # 默认 8.0 放宽
+            # 风控参数配置
+            stop_loss_pct=max(1.0, float(os.getenv('STOP_LOSS_PCT', '8.0'))),  # 默认 8.0 放宽
+            take_profit_pct=max(1.0, float(os.getenv('TAKE_PROFIT_PCT', '15.0'))),  # 默认 15.0 放宽
+            eval_window_days=max(1, int(os.getenv('EVAL_WINDOW_DAYS', '10'))),
+            neutral_band_pct=max(0.5, float(os.getenv('NEUTRAL_BAND_PCT', '3.0'))),  # 默认 3.0 放宽
+            news_intel_enabled=os.getenv('NEWS_INTEL_ENABLED', 'false').lower() == 'true',
+            news_intel_poll_interval=max(60, int(os.getenv('NEWS_INTEL_POLL_INTERVAL', '300'))),
+            news_intel_batch_size=max(1, int(os.getenv('NEWS_INTEL_BATCH_SIZE', '20'))),
+            news_intel_confidence_threshold=max(0.0, min(1.0, float(os.getenv('NEWS_INTEL_CONFIDENCE_THRESHOLD', '0.7')))),
+            news_intel_notify_threshold=max(0.0, min(1.0, float(os.getenv('NEWS_INTEL_NOTIFY_THRESHOLD', '0.8')))),
+            news_intel_level2_threshold=max(0.0, min(1.0, float(os.getenv('NEWS_INTEL_LEVEL2_THRESHOLD', '0.6')))),
+            news_intel_max_llm_calls_per_day=max(1, int(os.getenv('NEWS_INTEL_MAX_LLM_CALLS_PER_DAY', '200'))),
+            news_intel_use_akshare=os.getenv('NEWS_INTEL_USE_AKSHARE', 'true').lower() == 'true',
+            news_intel_use_search=os.getenv('NEWS_INTEL_USE_SEARCH', 'false').lower() == 'true',
+            news_intel_search_queries=[q.strip() for q in os.getenv('NEWS_INTEL_SEARCH_QUERIES', 'A股政策,证监会公告,行业政策').split(',') if q.strip()],
+            news_intel_filter_model=os.getenv('NEWS_INTEL_FILTER_MODEL', 'gemini/gemini-1.5-flash'),
+            news_intel_analysis_model=os.getenv('NEWS_INTEL_ANALYSIS_MODEL', 'gpt-4o-mini'),
+            news_intel_dedup_window_hours=max(1, int(os.getenv('NEWS_INTEL_DEDUP_WINDOW_HOURS', '24'))),
             agent_mode=os.getenv('AGENT_MODE', 'false').lower() == 'true',
             agent_max_steps=int(os.getenv('AGENT_MAX_STEPS', '10')),
             agent_skills=[s.strip() for s in os.getenv('AGENT_SKILLS', '').split(',') if s.strip()],
@@ -771,6 +836,16 @@ class Config:
             overnight_backtest_days=int(os.getenv('OVERNIGHT_BACKTEST_DAYS', '90')),
             overnight_backtest_capital=float(os.getenv('OVERNIGHT_BACKTEST_CAPITAL', '100000')),
             overnight_intraday_source=os.getenv('OVERNIGHT_INTRADAY_SOURCE', 'efinance'),
+
+            # === 金叉死叉法配置 ===
+            golden_cross_ma_short=int(os.getenv('GOLDEN_CROSS_MA_SHORT', '5')),
+            golden_cross_ma_long=int(os.getenv('GOLDEN_CROSS_MA_LONG', '10')),
+            golden_cross_lookback_days=int(os.getenv('GOLDEN_CROSS_LOOKBACK_DAYS', '20')),
+            golden_cross_bias_threshold=float(os.getenv('GOLDEN_CROSS_BIAS_THRESHOLD', '5.0')),
+            golden_cross_min_score=float(os.getenv('GOLDEN_CROSS_MIN_SCORE', '60.0')),
+            golden_cross_top_n=int(os.getenv('GOLDEN_CROSS_TOP_N', '50')),
+            golden_cross_max_workers=int(os.getenv('GOLDEN_CROSS_MAX_WORKERS', '10')),
+            golden_cross_enabled=os.getenv('GOLDEN_CROSS_ENABLED', 'true').lower() == 'true',
 
             # === 全市场扫描配置 ===
             market_scan_enabled=os.getenv('MARKET_SCAN_ENABLED', 'true').lower() == 'true',

@@ -188,12 +188,14 @@ class OvernightScreener:
         """
         Fetch real-time quotes for all A-share stocks via AkshareFetcher,
         reusing the shared 20-minute _realtime_cache to avoid redundant requests.
+        Falls back to Tushare if AkShare fails.
 
         Returns:
             List of UnifiedRealtimeQuote objects
         """
         from data_provider.realtime_types import UnifiedRealtimeQuote, RealtimeSource
         from data_provider.akshare_fetcher import AkshareFetcher
+        from data_provider.tushare_fetcher import TushareFetcher
 
         # Locate the AkshareFetcher instance held by fetcher_manager
         akshare_fetcher = None
@@ -202,14 +204,40 @@ class OvernightScreener:
                 akshare_fetcher = f
                 break
 
-        if akshare_fetcher is None:
-            logger.error("AkshareFetcher not found in fetcher_manager")
-            return []
+        df = None
+        if akshare_fetcher:
+            logger.info("尝试使用 AkShare 获取全市场行情...")
+            df = akshare_fetcher.get_all_realtime_quotes_df()
 
-        df = akshare_fetcher.get_all_realtime_quotes_df()
+        # Fallback to Tushare if AkShare fails
+        if df is None or df.empty:
+            logger.warning("AkShare 获取失败，尝试使用 Tushare 备用方案...")
+            tushare_fetcher = None
+            for f in self.fetcher_manager._fetchers:
+                if isinstance(f, TushareFetcher):
+                    tushare_fetcher = f
+                    break
+
+            if tushare_fetcher and tushare_fetcher._api:
+                try:
+                    import datetime
+                    today = datetime.datetime.now().strftime('%Y%m%d')
+                    logger.info(f"使用 Tushare 获取 {today} 的市场数据...")
+
+                    # Try daily (basic interface, no special permission required)
+                    df = tushare_fetcher._api.daily(trade_date=today)
+
+                    if df is not None and not df.empty:
+                        logger.info(f"Tushare 成功获取 {len(df)} 只股票的日线数据")
+                        logger.warning("注意: Tushare daily 接口不包含量比、换手率等实时指标，筛选结果可能不准确")
+                    else:
+                        logger.error("Tushare 返回空数据（可能今天非交易日）")
+                except Exception as e:
+                    logger.error(f"Tushare 获取失败: {e}")
+                    df = None
 
         if df is None or df.empty:
-            logger.error("get_all_realtime_quotes_df returned empty data")
+            logger.error("所有数据源均获取失败，无法继续筛选")
             return []
 
         logger.info(f"Full-market DataFrame: {len(df)} rows")
@@ -223,17 +251,41 @@ class OvernightScreener:
                 return default
 
         quotes = []
+        # Detect data source by column names
+        is_tushare = 'ts_code' in df.columns
+        is_akshare = '代码' in df.columns
+
         for _, row in df.iterrows():
             try:
-                code = str(row.get('代码', ''))
-                name = str(row.get('名称', ''))
-                price = safe_float(row.get('最新价'))
-                change_pct = safe_float(row.get('涨跌幅'))
-                volume_ratio = safe_float(row.get('量比'))
-                turnover_rate = safe_float(row.get('换手率'))
-                circ_mv = safe_float(row.get('流通市值'))
+                if is_akshare:
+                    # AkShare format
+                    code = str(row.get('代码', ''))
+                    name = str(row.get('名称', ''))
+                    price = safe_float(row.get('最新价'))
+                    change_pct = safe_float(row.get('涨跌幅'))
+                    volume_ratio = safe_float(row.get('量比'))
+                    turnover_rate = safe_float(row.get('换手率'))
+                    circ_mv = safe_float(row.get('流通市值'))
+                elif is_tushare:
+                    # Tushare format: ts_code (e.g., '000001.SZ')
+                    ts_code = str(row.get('ts_code', ''))
+                    if not ts_code or '.' not in ts_code:
+                        continue
+                    code = ts_code.split('.')[0]  # Extract '000001' from '000001.SZ'
+                    name = ''  # Tushare daily doesn't include name
+                    price = safe_float(row.get('close'))
+                    # Calculate change_pct from pct_chg if available
+                    change_pct = safe_float(row.get('pct_chg', 0.0))
+                    # Tushare daily doesn't have volume_ratio and turnover_rate
+                    # Use default values to pass initial filter
+                    volume_ratio = safe_float(row.get('volume_ratio', 1.0))
+                    turnover_rate = safe_float(row.get('turnover_rate', 5.0))
+                    circ_mv = safe_float(row.get('circ_mv', 0.0))
+                else:
+                    logger.warning("Unknown data format, skipping row")
+                    continue
 
-                if not code or not name or price <= 0:
+                if not code or price <= 0:
                     continue
 
                 if 'ST' in name or 'st' in name:
@@ -242,7 +294,7 @@ class OvernightScreener:
                 quote = UnifiedRealtimeQuote(
                     code=code,
                     name=name,
-                    source=RealtimeSource.AKSHARE_EM,
+                    source=RealtimeSource.TUSHARE if is_tushare else RealtimeSource.AKSHARE_EM,
                     price=price,
                     change_pct=change_pct,
                     volume_ratio=volume_ratio,

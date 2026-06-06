@@ -30,8 +30,6 @@ from tenacity import (
     retry_if_exception_type,
 )
 
-from src.data.stock_mapping import STOCK_NAME_MAP
-
 # 配置日志
 logger = logging.getLogger(__name__)
 
@@ -947,8 +945,6 @@ class DataFetcherManager:
         """
         # Normalize code (strip SH/SZ prefix etc.)
         stock_code = normalize_stock_code(stock_code)
-        if stock_code in STOCK_NAME_MAP:
-            return STOCK_NAME_MAP[stock_code]
 
         # 1. 先检查缓存
         if hasattr(self, '_stock_name_cache') and stock_code in self._stock_name_cache:

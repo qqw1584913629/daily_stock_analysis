@@ -26,7 +26,6 @@ from src.storage import get_db
 from data_provider import DataFetcherManager
 from data_provider.realtime_types import ChipDistribution
 from src.analyzer import GeminiAnalyzer, AnalysisResult
-from src.data.stock_mapping import STOCK_NAME_MAP
 from src.notification import NotificationService, NotificationChannel
 from src.search_service import SearchService
 from src.enums import ReportType
@@ -981,7 +980,16 @@ class StockAnalysisPipeline:
         if not stock_codes:
             logger.error("未配置自选股列表，请在 .env 文件中设置 STOCK_LIST")
             return []
-        
+
+        # 选股池优化：过滤黑名单股票
+        blacklist = getattr(self.config, 'stock_blacklist', [])
+        if blacklist:
+            original_count = len(stock_codes)
+            stock_codes = [code for code in stock_codes if code not in blacklist]
+            filtered_count = original_count - len(stock_codes)
+            if filtered_count > 0:
+                logger.info(f"选股池优化：已过滤 {filtered_count} 只黑名单股票")
+
         logger.info(f"===== 开始分析 {len(stock_codes)} 只股票 =====")
         logger.info(f"股票列表: {', '.join(stock_codes)}")
         logger.info(f"并发数: {self.max_workers}, 模式: {'仅获取数据' if dry_run else '完整分析'}")

@@ -2,12 +2,11 @@
 """Tests for name_to_code_resolver.
 
 Covers:
-- Local mapping (STOCK_NAME_MAP reverse)
 - Code format boundary (_is_code_like, _normalize_code)
-- Pinyin match (when pypinyin available)
+- US stock mapping
 - AkShare fallback (mocked)
+- Pinyin match (when pypinyin available)
 - Fuzzy match (difflib)
-- Ambiguous names return None
 """
 
 import pytest
@@ -17,7 +16,6 @@ from src.services.name_to_code_resolver import (
     resolve_name_to_code,
     _is_code_like,
     _normalize_code,
-    _build_reverse_map_no_duplicates,
 )
 
 
@@ -73,25 +71,6 @@ class TestNormalizeCode:
 
 
 # ---------------------------------------------------------------------------
-# _build_reverse_map_no_duplicates
-# ---------------------------------------------------------------------------
-
-class TestBuildReverseMapNoDuplicates:
-    def test_excludes_ambiguous_names(self):
-        # "阿里巴巴" maps to both BABA and 09988
-        code_to_name = {"BABA": "阿里巴巴", "09988": "阿里巴巴", "600519": "贵州茅台"}
-        result = _build_reverse_map_no_duplicates(code_to_name)
-        assert "阿里巴巴" not in result
-        assert result.get("贵州茅台") == "600519"
-
-    def test_includes_unique_names(self):
-        code_to_name = {"600519": "贵州茅台", "00700": "腾讯控股"}
-        result = _build_reverse_map_no_duplicates(code_to_name)
-        assert result["贵州茅台"] == "600519"
-        assert result["腾讯控股"] == "00700"
-
-
-# ---------------------------------------------------------------------------
 # resolve_name_to_code
 # ---------------------------------------------------------------------------
 
@@ -101,26 +80,21 @@ class TestResolveNameToCode:
         assert resolve_name_to_code("600519.SH") == "600519"
         assert resolve_name_to_code("  AAPL  ") == "AAPL"
 
-    def test_local_map_exact_match(self):
-        assert resolve_name_to_code("贵州茅台") == "600519"
-        assert resolve_name_to_code("腾讯控股") == "00700"
+    def test_us_stock_mapping(self):
+        # Test common US stocks from _US_STOCK_MAPPING
+        assert resolve_name_to_code("苹果") == "AAPL"
+        assert resolve_name_to_code("特斯拉") == "TSLA"
+        assert resolve_name_to_code("微软") == "MSFT"
 
     def test_returns_none_for_empty_or_invalid_input(self):
         assert resolve_name_to_code("") is None
         assert resolve_name_to_code("   ") is None
         assert resolve_name_to_code(None) is None  # type: ignore
 
-    def test_ambiguous_name_returns_none(self):
-        # "阿里巴巴" maps to both BABA and 09988 in STOCK_NAME_MAP
-        assert resolve_name_to_code("阿里巴巴") is None
-
     @patch("src.services.name_to_code_resolver._get_akshare_name_to_code")
-    def test_akshare_fallback_when_not_in_local(self, mock_akshare):
-        mock_akshare.return_value = {"平安银行": "000001"}
-        # 000001 is in local map as 平安银行, so we use a name that's only in akshare
-        # Actually local has 000001 -> 平安银行. So "平安银行" would hit local first.
-        # Use a name not in STOCK_NAME_MAP - e.g. some A-share only in AkShare
-        mock_akshare.return_value = {"浦发银行": "600000"}
+    def test_akshare_fallback(self, mock_akshare):
+        # Test A-share from AkShare
+        mock_akshare.return_value = {"浦发银行": "600000", "贵州茅台": "600519"}
         result = resolve_name_to_code("浦发银行")
         assert result == "600000"
         mock_akshare.assert_called()
