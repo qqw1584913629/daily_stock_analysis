@@ -4,7 +4,7 @@
 名称→代码解析引擎
 ===================================
 
-Resolve stock name to code: local mapping + pinyin + AkShare fallback + fuzzy matching.
+Resolve stock name to code: AkShare search + pinyin + fuzzy matching.
 """
 
 from __future__ import annotations
@@ -14,7 +14,6 @@ import logging
 import time
 from typing import Dict, Optional, Set
 
-from src.data.stock_mapping import STOCK_NAME_MAP
 from src.services.stock_code_utils import is_code_like, normalize_code
 
 logger = logging.getLogger(__name__)
@@ -22,6 +21,24 @@ logger = logging.getLogger(__name__)
 # AkShare result cache: (timestamp, name_to_code_dict)
 _akshare_cache: Optional[tuple[float, Dict[str, str]]] = None
 _AKSHARE_CACHE_TTL = 3600  # 1 hour
+
+# Small mapping for common US stocks (used as fallback when AkShare doesn't have them)
+_US_STOCK_MAPPING = {
+    "苹果": "AAPL",
+    "特斯拉": "TSLA",
+    "微软": "MSFT",
+    "谷歌": "GOOGL",
+    "亚马逊": "AMZN",
+    "英伟达": "NVDA",
+    "Meta": "META",
+    "阿里巴巴": "BABA",
+    "拼多多": "PDD",
+    "京东": "JD",
+    "百度": "BIDU",
+    "蔚来": "NIO",
+    "小鹏汽车": "XPEV",
+    "理想汽车": "LI",
+}
 
 
 def _is_code_like(s: str) -> bool:
@@ -92,9 +109,9 @@ def resolve_name_to_code(name: str) -> Optional[str]:
 
     Strategy (in order):
     1. If input looks like a code (5-6 digits or 1-5 letters), return it normalized.
-    2. Local STOCK_NAME_MAP reverse (exclude ambiguous names).
-    3. Pinyin match against local names.
-    4. AkShare online fallback (A-shares).
+    2. Check US stock mapping (common stocks).
+    3. AkShare online search (A-shares and HK stocks).
+    4. Pinyin match against AkShare results.
     5. Fuzzy match (difflib).
     6. Return None.
 
@@ -114,38 +131,44 @@ def resolve_name_to_code(name: str) -> Optional[str]:
     if _is_code_like(s):
         return _normalize_code(s)
 
-    # 2. Local reverse map (no duplicates)
-    local_reverse = _build_reverse_map_no_duplicates(STOCK_NAME_MAP)
-    if s in local_reverse:
-        return local_reverse[s]
+    # 2. Check US stock mapping (common stocks)
+    if s in _US_STOCK_MAPPING:
+        return _US_STOCK_MAPPING[s]
 
-    # 3. Pinyin match (exact)
-    try:
-        from pypinyin import lazy_pinyin
-
-        input_pinyin = "".join(lazy_pinyin(s)).lower()
-        for local_name, code in local_reverse.items():
-            local_pinyin = "".join(lazy_pinyin(local_name)).lower()
-            if input_pinyin == local_pinyin:
-                return code
-    except ImportError:
-        pass
-    except Exception as e:
-        logger.debug(f"[NameResolver] Pinyin match failed: {e}")
-
-    # 4. AkShare fallback
+    # 3. AkShare search
     akshare_map = _get_akshare_name_to_code()
     if akshare_map and s in akshare_map:
         logger.debug(f"[NameResolver] 命中 AkShare 映射: {s} -> {akshare_map[s]}")
         return akshare_map[s]
 
-    # 5. Fuzzy match (local + akshare, local takes precedence)
-    all_name_to_code = dict(local_reverse)
+    # 4. Pinyin match (exact)
+    try:
+        from pypinyin import lazy_pinyin
+
+        input_pinyin = "".join(lazy_pinyin(s)).lower()
+
+        # Try US stocks first
+        for us_name, code in _US_STOCK_MAPPING.items():
+            us_pinyin = "".join(lazy_pinyin(us_name)).lower()
+            if input_pinyin == us_pinyin:
+                return code
+
+        # Try AkShare results
+        if akshare_map:
+            for akshare_name, code in akshare_map.items():
+                akshare_pinyin = "".join(lazy_pinyin(akshare_name)).lower()
+                if input_pinyin == akshare_pinyin:
+                    return code
+    except ImportError:
+        pass
+    except Exception as e:
+        logger.debug(f"[NameResolver] Pinyin match failed: {e}")
+
+    # 5. Fuzzy match (US stocks + akshare)
+    all_name_to_code = dict(_US_STOCK_MAPPING)
     if akshare_map:
         all_name_to_code.update(akshare_map)
-    # Skip fuzzy matching for very short inputs (<=2 chars) to avoid false positives,
-    # e.g. '中国' matching arbitrary company names in a pool of 5000+ stocks.
-    # Use a higher cutoff (0.8) to reduce mis-hits on longer inputs as well.
+    # Skip fuzzy matching for very short inputs (<=2 chars) to avoid false positives
     if len(s) > 2:
         matches = difflib.get_close_matches(s, list(all_name_to_code.keys()), n=1, cutoff=0.8)
         if matches:

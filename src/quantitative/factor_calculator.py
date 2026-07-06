@@ -28,6 +28,9 @@ class FactorCalculator:
 
         self.analyzer = StockTrendAnalyzer()
         self.data_fetcher = QuantDataFetcher()
+        from src.storage import get_db
+
+        self.db_manager = get_db()
 
     def calculate_technical_score(self, code: str, df_daily) -> float:
         """
@@ -172,7 +175,22 @@ class FactorCalculator:
             code: 股票代码
 
         Returns:
-            情绪得分
+            情绪得分（0-100，50为中性）
         """
-        # 暂时返回中性得分，后续可集成search_service
-        return 50
+        try:
+            # Try to use news intelligence sentiment provider
+            from src.news_intel.sentiment_provider import SentimentProvider
+
+            provider = SentimentProvider(self.db_manager)
+            score = provider.get_sentiment_score(code, lookback_hours=24)
+            logger.debug(f"{code} 新闻情绪评分: {score:.1f}")
+            return score
+
+        except ImportError:
+            # News intelligence module not available
+            logger.debug(f"{code} 新闻情报模块未启用，返回中性评分")
+            return 50.0
+        except Exception as e:
+            # Fallback to neutral on error
+            logger.warning(f"获取{code}情绪评分失败: {e}")
+            return 50.0

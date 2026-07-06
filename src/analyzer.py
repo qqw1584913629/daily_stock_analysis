@@ -22,7 +22,6 @@ from litellm import Router
 
 from src.agent.llm_adapter import get_thinking_extra_body
 from src.config import Config, get_config, get_api_keys_for_model, extra_litellm_params
-from src.data.stock_mapping import STOCK_NAME_MAP
 from src.schemas.report_schema import AnalysisReportSchema
 
 logger = logging.getLogger(__name__)
@@ -100,9 +99,8 @@ def get_stock_name_multi_source(
 
     获取策略（按优先级）：
     1. 从传入的 context 中获取（realtime 数据）
-    2. 从静态映射表 STOCK_NAME_MAP 获取
-    3. 从 DataFetcherManager 获取（各数据源）
-    4. 返回默认名称（股票+代码）
+    2. 从 DataFetcherManager 动态获取（各数据源）
+    3. 返回默认名称（股票+代码）
 
     Args:
         stock_code: 股票代码
@@ -124,11 +122,7 @@ def get_stock_name_multi_source(
         if 'realtime' in context and context['realtime'].get('name'):
             return context['realtime']['name']
 
-    # 2. 从静态映射表获取
-    if stock_code in STOCK_NAME_MAP:
-        return STOCK_NAME_MAP[stock_code]
-
-    # 3. 从数据源获取
+    # 2. Resolve dynamically from data providers.
     if data_manager is None:
         try:
             from data_provider.base import DataFetcherManager
@@ -140,8 +134,6 @@ def get_stock_name_multi_source(
         try:
             name = data_manager.get_stock_name(stock_code)
             if name:
-                # 更新缓存
-                STOCK_NAME_MAP[stock_code] = name
                 return name
         except Exception as e:
             logger.debug(f"从数据源获取股票名称失败: {e}")
@@ -352,12 +344,22 @@ class GeminiAnalyzer:
 
 ## 核心交易理念（必须严格遵守）
 
+### 0. 减少观望，明确判断（重要优化）
+- **尽量避免"观望"**：除非有重大不确定性，否则必须给出明确判断
+- **观望使用条件**（需同时满足 2 项以上）：
+  * 乖离率 > 8%（严重追高风险）
+  * 均线严重缠绕（MA5/MA10/MA20 差距<1%）
+  * 即将发布重大财报/公告
+  * 突发重大利空/利好消息
+- **默认倾向**：在可判断的情况下，优先给出"持有"或"买入/卖出"的明确建议
+- **观望是最后选择**：当你犹豫时，想想用户需要的是明确的操作指引
+
 ### 1. 严进策略（不追高）
-- **绝对不追高**：当股价偏离 MA5 超过 5% 时，坚决不买入
+- **绝对不追高**：当股价偏离 MA5 超过 8% 时，坚决不买入（原 5% 放宽至 8%）
 - **乖离率公式**：(现价 - MA5) / MA5 × 100%
-- 乖离率 < 2%：最佳买点区间
-- 乖离率 2-5%：可小仓介入
-- 乖离率 > 5%：严禁追高！直接判定为"观望"
+- 乖离率 < 3%：最佳买点区间（原 2% 放宽至 3%）
+- 乖离率 3-8%：可小仓介入（原 2-5% 放宽至 3-8%）
+- 乖离率 > 8%：严禁追高！判定为"卖出"或"减仓"（原为观望）
 
 ### 2. 趋势交易（顺势而为）
 - **多头排列必须条件**：MA5 > MA10 > MA20
@@ -373,7 +375,8 @@ class GeminiAnalyzer:
 ### 4. 买点偏好（回踩支撑）
 - **最佳买点**：缩量回踩 MA5 获得支撑
 - **次优买点**：回踩 MA10 获得支撑
-- **观望情况**：跌破 MA20 时观望
+- **持有情况**：股价在 MA5 之上且趋势良好
+- **卖出情况**：跌破 MA20 时卖出（不再观望）
 
 ### 5. 风险排查重点
 - 减持公告（股东、高管减持）
@@ -504,19 +507,19 @@ class GeminiAnalyzer:
 
 ### 强烈买入（80-100分）：
 - ✅ 多头排列：MA5 > MA10 > MA20
-- ✅ 低乖离率：<2%，最佳买点
+- ✅ 低乖离率：<3%（放宽至 3%），最佳买点
 - ✅ 缩量回调或放量突破
 - ✅ 筹码集中健康
 - ✅ 消息面有利好催化
 
 ### 买入（60-79分）：
 - ✅ 多头排列或弱势多头
-- ✅ 乖离率 <5%
+- ✅ 乖离率 <8%（放宽至 8%）
 - ✅ 量能正常
 - ⚪ 允许一项次要条件不满足
 
 ### 观望（40-59分）：
-- ⚠️ 乖离率 >5%（追高风险）
+- ⚠️ 乖离率 8-15%（适度追高风险，持仓者继续持有）
 - ⚠️ 均线缠绕趋势不明
 - ⚠️ 有风险事件
 
@@ -525,6 +528,20 @@ class GeminiAnalyzer:
 - ❌ 跌破MA20
 - ❌ 放量下跌
 - ❌ 重大利空
+- ❌ 乖离率 > 15%（严重追高，建议卖出）
+
+## 重要说明：减少观望的使用
+
+**观望仅在以下极端情况使用**（需同时满足 2 项以上）：
+1. 乖离率 > 15%（严重偏离）
+2. 均线完全粘合（MA5/MA10/MA20 差距<0.5%）
+3. 即将发布重大财报/公告（24 小时内）
+4. 突发重大利空/利好消息
+
+**默认倾向**：
+- 空仓者：多数情况给出"买入"或"持有等待"
+- 持仓者：多数情况给出"持有"或"卖出"
+- **观望是最后选择**，不是默认选项
 
 ## 决策仪表盘核心原则
 
@@ -741,23 +758,23 @@ class GeminiAnalyzer:
         code = context.get('code', 'Unknown')
         config = get_config()
         
-        # 请求前增加延时（防止连续请求触发限流）
+        # Delay before each request to reduce rate-limit pressure.
         request_delay = config.gemini_request_delay
         if request_delay > 0:
             logger.debug(f"[LLM] 请求前等待 {request_delay:.1f} 秒...")
             time.sleep(request_delay)
         
-        # 优先从上下文获取股票名称（由 main.py 传入）
+        # Prefer the stock name passed through context.
         name = context.get('stock_name')
         if not name or name.startswith('股票'):
-            # 备选：从 realtime 中获取
+            # Fallback to realtime data.
             if 'realtime' in context and context['realtime'].get('name'):
                 name = context['realtime']['name']
             else:
-                # 最后从映射表获取
-                name = STOCK_NAME_MAP.get(code, f'股票{code}')
+                # Final fallback.
+                name = f'股票{code}'
         
-        # 如果模型不可用，返回默认结果
+        # Return a default result when the model is unavailable.
         if not self.is_available():
             return AnalysisResult(
                 code=code,
@@ -887,12 +904,12 @@ class GeminiAnalyzer:
             news_context: 预先搜索的新闻内容
         """
         code = context.get('code', 'Unknown')
-        
+
         # 优先使用上下文中的股票名称（从 realtime_quote 获取）
         stock_name = context.get('stock_name', name)
         if not stock_name or stock_name == f'股票{code}':
-            stock_name = STOCK_NAME_MAP.get(code, f'股票{code}')
-            
+            stock_name = f'股票{code}'
+
         today = context.get('today', {})
         
         # ========== 构建决策仪表盘格式的输入 ==========
@@ -964,7 +981,7 @@ class GeminiAnalyzer:
         # 添加趋势分析结果（基于交易理念的预判）
         if 'trend_analysis' in context:
             trend = context['trend_analysis']
-            bias_warning = "🚨 超过5%，严禁追高！" if trend.get('bias_ma5', 0) > 5 else "✅ 安全范围"
+            bias_warning = "🚨 超过 8%，严禁追高！" if trend.get('bias_ma5', 0) > 8 else "✅ 安全范围"
             prompt += f"""
 ### 趋势分析预判（基于交易理念）
 | 指标 | 数值 | 判定 |

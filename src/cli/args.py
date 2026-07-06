@@ -209,4 +209,65 @@ def parse_arguments() -> argparse.Namespace:
         help='启用新闻情绪分析（耗时较长）'
     )
 
+    parser.add_argument(
+        '--golden-cross',
+        action='store_true',
+        help='Run full-market golden-cross/death-cross screening'
+    )
+
+    parser.add_argument(
+        '--ma-long',
+        type=int,
+        default=None,
+        help='Long moving-average period for golden-cross screening'
+    )
+
+    parser.add_argument(
+        '--lookback',
+        type=int,
+        default=None,
+        help='Lookback days for golden-cross/death-cross detection'
+    )
+
+    parser.add_argument(
+        '--golden-min-score',
+        type=float,
+        default=None,
+        help='Minimum score for golden-cross screening results'
+    )
+
+    parser.add_argument(
+        '--golden-top-n',
+        type=int,
+        default=None,
+        help='Maximum number of golden-cross screening results'
+    )
+
+    parser.add_argument(
+        '--signal-type',
+        type=str,
+        choices=['golden_cross', 'death_cross', 'all'],
+        default=None,
+        help='Filter golden-cross screening by signal type'
+    )
+
+    parser.add_argument(
+        '--news-intel',
+        action='store_true',
+        help='Run news intelligence monitoring continuously'
+    )
+
+    parser.add_argument(
+        '--news-intel-once',
+        action='store_true',
+        help='Run one news intelligence collection/analysis pass'
+    )
+
+    parser.add_argument(
+        '--news-intel-backfill',
+        type=int,
+        metavar='HOURS',
+        help='Backfill news intelligence for the latest HOURS hours'
+    )
+
     return parser.parse_args()

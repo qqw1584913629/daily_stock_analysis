@@ -43,7 +43,7 @@ class BacktestResultLike(Protocol):
 @dataclass(frozen=True)
 class EvaluationConfig:
     eval_window_days: int
-    neutral_band_pct: float = 2.0
+    neutral_band_pct: float = 3.0  # Neutral outcome band percentage.
     engine_version: str = "v1"
 
 

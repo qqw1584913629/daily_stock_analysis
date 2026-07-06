@@ -136,11 +136,32 @@ class Config:
     brave_api_keys: List[str] = field(default_factory=list)  # Brave Search API Keys
     serpapi_keys: List[str] = field(default_factory=list)  # SerpAPI Keys
 
-    # === 新闻与分析筛选配置 ===
-    news_max_age_days: int = 3   # 新闻最大时效（天）
-    news_max_results: int = 10   # 单次搜索最大新闻数量
-    news_comprehensive_max: int = 5  # 综合情报每个维度最大数量
-    bias_threshold: float = 5.0  # 乖离率阈值（%），超过此值提示不追高
+    # === News and analysis filtering ===
+    news_max_age_days: int = 3   # Maximum news age in days
+    news_max_results: int = 10   # Maximum news items per search
+    news_comprehensive_max: int = 5  # Maximum comprehensive news items per dimension
+    bias_threshold: float = 8.0  # Bias threshold in percent
+
+    # === Risk controls ===
+    stop_loss_pct: float = 8.0  # Stop-loss percentage
+    take_profit_pct: float = 15.0  # Take-profit percentage
+    eval_window_days: int = 10  # Backtest evaluation window in trading days
+    neutral_band_pct: float = 3.0  # Neutral outcome band percentage
+
+    # === News Intelligence Module ===
+    news_intel_enabled: bool = False  # Enable the news intelligence module
+    news_intel_poll_interval: int = 300  # Poll interval in seconds
+    news_intel_batch_size: int = 20  # Batch size
+    news_intel_confidence_threshold: float = 0.7  # Minimum confidence for saved signals
+    news_intel_notify_threshold: float = 0.8  # Minimum confidence for notifications
+    news_intel_level2_threshold: float = 0.6  # Level-2 filtering threshold
+    news_intel_max_llm_calls_per_day: int = 200  # Daily LLM call limit
+    news_intel_use_akshare: bool = True  # Collect news through AkShare
+    news_intel_use_search: bool = False  # Collect news through SearchService
+    news_intel_search_queries: List[str] = field(default_factory=lambda: ["A股政策", "证监会公告", "行业政策"])
+    news_intel_filter_model: str = "gemini/gemini-1.5-flash"  # Low-cost filtering model
+    news_intel_analysis_model: str = "gpt-4o-mini"  # Deep analysis model
+    news_intel_dedup_window_hours: int = 24  # Deduplication window in hours
 
     # === Agent 模式配置 ===
     agent_mode: bool = False
@@ -342,6 +363,24 @@ class Config:
     overnight_volume_ratio_min: float = 1.0
     overnight_turnover_min: float = 5.0
     overnight_turnover_max: float = 10.0
+
+    # === Stock pool optimization ===
+    # Comma-separated blacklist used to exclude weak stocks.
+    stock_blacklist: List[str] = field(
+        default_factory=lambda: [s.strip() for s in os.getenv('STOCK_BLACKLIST', '').split(',') if s.strip()]
+    )
+    # Fundamental filter thresholds.
+    min_market_cap: float = 50.0  # Minimum market cap in hundred-million CNY.
+    min_pe_ratio: float = 0.0     # Minimum PE ratio; 0 disables the lower bound.
+    max_pe_ratio: float = 100.0   # Maximum PE ratio.
+    min_pb_ratio: float = 0.0     # Minimum PB ratio.
+    max_pb_ratio: float = 20.0    # Maximum PB ratio.
+    min_revenue_growth: float = -50.0  # Minimum revenue growth percentage.
+    min_profit_growth: float = -100.0  # Minimum net profit growth percentage.
+    # Exclude stocks with losses for N consecutive years.
+    exclude_continuous_loss_years: int = 2
+    # Market trend sensitivity: 0 ignores broad market context, 1 is highly sensitive.
+    market_trend_sensitivity: float = 0.7
     overnight_mv_min: float = 50.0
     overnight_mv_max: float = 200.0
     overnight_screen_time: str = "14:30"
@@ -350,7 +389,17 @@ class Config:
     overnight_backtest_capital: float = 100000.0
     overnight_intraday_source: str = "efinance"
 
-    # === 全市场扫描配置 ===
+    # === Golden-cross/death-cross screening ===
+    golden_cross_ma_short: int = 5  # Short moving-average period
+    golden_cross_ma_long: int = 10  # Long moving-average period
+    golden_cross_lookback_days: int = 20  # Recent days checked for crosses
+    golden_cross_bias_threshold: float = 5.0  # Maximum bias percentage
+    golden_cross_min_score: float = 60.0  # Minimum score threshold
+    golden_cross_top_n: int = 50  # Maximum number of returned stocks
+    golden_cross_max_workers: int = 10  # Worker thread count
+    golden_cross_enabled: bool = True  # Feature flag
+
+    # === Full-market scan settings ===
     market_scan_enabled: bool = True
     market_scan_gain_min: Optional[float] = None
     market_scan_gain_max: Optional[float] = None
@@ -385,6 +434,12 @@ class Config:
         if cls._instance is None:
             cls._instance = cls._load_from_env()
         return cls._instance
+
+    @staticmethod
+    def _optional_float_env(name: str) -> Optional[float]:
+        """Return a float env value, or None when the env var is empty."""
+        value = os.getenv(name, '').strip()
+        return float(value) if value else None
     
     @classmethod
     def _load_from_env(cls) -> 'Config':
@@ -642,7 +697,32 @@ class Config:
             news_max_age_days=max(1, int(os.getenv('NEWS_MAX_AGE_DAYS', '3'))),
             news_max_results=max(1, int(os.getenv('NEWS_MAX_RESULTS', '10'))),
             news_comprehensive_max=max(1, int(os.getenv('NEWS_COMPREHENSIVE_MAX', '5'))),
-            bias_threshold=max(1.0, float(os.getenv('BIAS_THRESHOLD', '5.0'))),
+            bias_threshold=max(1.0, float(os.getenv('BIAS_THRESHOLD', '8.0'))),
+            # Risk control settings
+            stop_loss_pct=max(1.0, float(os.getenv('STOP_LOSS_PCT', '8.0'))),
+            take_profit_pct=max(1.0, float(os.getenv('TAKE_PROFIT_PCT', '15.0'))),
+            eval_window_days=max(1, int(os.getenv('EVAL_WINDOW_DAYS', '10'))),
+            neutral_band_pct=max(0.5, float(os.getenv('NEUTRAL_BAND_PCT', '3.0'))),
+            news_intel_enabled=os.getenv('NEWS_INTEL_ENABLED', 'false').lower() == 'true',
+            news_intel_poll_interval=max(60, int(os.getenv('NEWS_INTEL_POLL_INTERVAL', '300'))),
+            news_intel_batch_size=max(1, int(os.getenv('NEWS_INTEL_BATCH_SIZE', '20'))),
+            news_intel_confidence_threshold=max(
+                0.0,
+                min(1.0, float(os.getenv('NEWS_INTEL_CONFIDENCE_THRESHOLD', '0.7'))),
+            ),
+            news_intel_notify_threshold=max(0.0, min(1.0, float(os.getenv('NEWS_INTEL_NOTIFY_THRESHOLD', '0.8')))),
+            news_intel_level2_threshold=max(0.0, min(1.0, float(os.getenv('NEWS_INTEL_LEVEL2_THRESHOLD', '0.6')))),
+            news_intel_max_llm_calls_per_day=max(1, int(os.getenv('NEWS_INTEL_MAX_LLM_CALLS_PER_DAY', '200'))),
+            news_intel_use_akshare=os.getenv('NEWS_INTEL_USE_AKSHARE', 'true').lower() == 'true',
+            news_intel_use_search=os.getenv('NEWS_INTEL_USE_SEARCH', 'false').lower() == 'true',
+            news_intel_search_queries=[
+                q.strip()
+                for q in os.getenv('NEWS_INTEL_SEARCH_QUERIES', 'A股政策,证监会公告,行业政策').split(',')
+                if q.strip()
+            ],
+            news_intel_filter_model=os.getenv('NEWS_INTEL_FILTER_MODEL', 'gemini/gemini-1.5-flash'),
+            news_intel_analysis_model=os.getenv('NEWS_INTEL_ANALYSIS_MODEL', 'gpt-4o-mini'),
+            news_intel_dedup_window_hours=max(1, int(os.getenv('NEWS_INTEL_DEDUP_WINDOW_HOURS', '24'))),
             agent_mode=os.getenv('AGENT_MODE', 'false').lower() == 'true',
             agent_max_steps=int(os.getenv('AGENT_MAX_STEPS', '10')),
             agent_skills=[s.strip() for s in os.getenv('AGENT_SKILLS', '').split(',') if s.strip()],
@@ -772,15 +852,25 @@ class Config:
             overnight_backtest_capital=float(os.getenv('OVERNIGHT_BACKTEST_CAPITAL', '100000')),
             overnight_intraday_source=os.getenv('OVERNIGHT_INTRADAY_SOURCE', 'efinance'),
 
-            # === 全市场扫描配置 ===
+            # === Golden-cross/death-cross screening ===
+            golden_cross_ma_short=int(os.getenv('GOLDEN_CROSS_MA_SHORT', '5')),
+            golden_cross_ma_long=int(os.getenv('GOLDEN_CROSS_MA_LONG', '10')),
+            golden_cross_lookback_days=int(os.getenv('GOLDEN_CROSS_LOOKBACK_DAYS', '20')),
+            golden_cross_bias_threshold=float(os.getenv('GOLDEN_CROSS_BIAS_THRESHOLD', '5.0')),
+            golden_cross_min_score=float(os.getenv('GOLDEN_CROSS_MIN_SCORE', '60.0')),
+            golden_cross_top_n=int(os.getenv('GOLDEN_CROSS_TOP_N', '50')),
+            golden_cross_max_workers=int(os.getenv('GOLDEN_CROSS_MAX_WORKERS', '10')),
+            golden_cross_enabled=os.getenv('GOLDEN_CROSS_ENABLED', 'true').lower() == 'true',
+
+            # === Full-market scan settings ===
             market_scan_enabled=os.getenv('MARKET_SCAN_ENABLED', 'true').lower() == 'true',
-            market_scan_gain_min=float(os.getenv('MARKET_SCAN_GAIN_MIN').strip()) if os.getenv('MARKET_SCAN_GAIN_MIN', '').strip() else None,
-            market_scan_gain_max=float(os.getenv('MARKET_SCAN_GAIN_MAX').strip()) if os.getenv('MARKET_SCAN_GAIN_MAX', '').strip() else None,
-            market_scan_volume_ratio_min=float(os.getenv('MARKET_SCAN_VOLUME_RATIO_MIN').strip()) if os.getenv('MARKET_SCAN_VOLUME_RATIO_MIN', '').strip() else None,
-            market_scan_turnover_min=float(os.getenv('MARKET_SCAN_TURNOVER_MIN').strip()) if os.getenv('MARKET_SCAN_TURNOVER_MIN', '').strip() else None,
-            market_scan_turnover_max=float(os.getenv('MARKET_SCAN_TURNOVER_MAX').strip()) if os.getenv('MARKET_SCAN_TURNOVER_MAX', '').strip() else None,
-            market_scan_mv_min=float(os.getenv('MARKET_SCAN_MV_MIN').strip()) if os.getenv('MARKET_SCAN_MV_MIN', '').strip() else None,
-            market_scan_mv_max=float(os.getenv('MARKET_SCAN_MV_MAX').strip()) if os.getenv('MARKET_SCAN_MV_MAX', '').strip() else None,
+            market_scan_gain_min=cls._optional_float_env('MARKET_SCAN_GAIN_MIN'),
+            market_scan_gain_max=cls._optional_float_env('MARKET_SCAN_GAIN_MAX'),
+            market_scan_volume_ratio_min=cls._optional_float_env('MARKET_SCAN_VOLUME_RATIO_MIN'),
+            market_scan_turnover_min=cls._optional_float_env('MARKET_SCAN_TURNOVER_MIN'),
+            market_scan_turnover_max=cls._optional_float_env('MARKET_SCAN_TURNOVER_MAX'),
+            market_scan_mv_min=cls._optional_float_env('MARKET_SCAN_MV_MIN'),
+            market_scan_mv_max=cls._optional_float_env('MARKET_SCAN_MV_MAX'),
             market_scan_min_score=float(os.getenv('MARKET_SCAN_MIN_SCORE', '60.0')),
             market_scan_top_n=int(os.getenv('MARKET_SCAN_TOP_N', '50')),
             market_scan_max_workers=int(os.getenv('MARKET_SCAN_MAX_WORKERS', '10')),

@@ -92,7 +92,9 @@ class OvernightScreener:
         # 全市场扫描专用阈值（优先使用 market_scan_*，回退到 overnight_*）
         self.market_scan_gain_min = getattr(self.config, 'market_scan_gain_min', None) or self.gain_min
         self.market_scan_gain_max = getattr(self.config, 'market_scan_gain_max', None) or self.gain_max
-        self.market_scan_volume_ratio_min = getattr(self.config, 'market_scan_volume_ratio_min', None) or self.volume_ratio_min
+        self.market_scan_volume_ratio_min = (
+            getattr(self.config, 'market_scan_volume_ratio_min', None) or self.volume_ratio_min
+        )
         self.market_scan_turnover_min = getattr(self.config, 'market_scan_turnover_min', None) or self.turnover_min
         self.market_scan_turnover_max = getattr(self.config, 'market_scan_turnover_max', None) or self.turnover_max
         self.market_scan_mv_min = getattr(self.config, 'market_scan_mv_min', None) or self.mv_min

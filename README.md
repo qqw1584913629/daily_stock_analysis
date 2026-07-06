@@ -193,6 +193,12 @@ cp .env.example .env && vim .env
 
 # 运行分析
 python main.py
+
+# 可选：运行金叉/死叉全市场筛选
+python main.py --golden-cross --signal-type golden_cross --golden-top-n 20
+
+# 可选：执行一次新闻情报分析
+python main.py --news-intel-once
 ```
 
 > Docker 部署、定时任务配置请参考 [完整指南](docs/full-guide.md)

@@ -67,8 +67,12 @@ def _get_credential_path() -> Path:
 
 
 def _is_auth_enabled_from_env() -> bool:
-    """Read ADMIN_AUTH_ENABLED from .env file."""
+    """Read ADMIN_AUTH_ENABLED from process env, then from .env."""
     _ensure_env_loaded()
+    val = os.getenv("ADMIN_AUTH_ENABLED")
+    if val is not None:
+        return val.strip().lower() in ("true", "1", "yes")
+
     env_path = Path(__file__).resolve().parent.parent / ".env"
     if not env_path.exists():
         return False

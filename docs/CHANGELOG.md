@@ -10,12 +10,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Fixed
+- **CLI merge conflict recovery** — resolved unresolved merge conflicts in `main.py`, `data_provider/base.py`, and `src/overnight_holding/screener.py`; restored the modular CLI entrypoint and shared full-market quote access.
+- **News storage API compatibility** — kept `get_recent_news(code, days, limit)` for history callers and moved news-intel dedupe reads to `get_recent_news_by_hours(hours, limit)`.
+- **Runtime-only analyzer failures** — `MarketTrendAnalyzer` now uses the existing `DataFetcherManager.get_daily_data()` API, and multi-factor sentiment scoring initializes its database dependency.
+- **Admin auth env handling** — `ADMIN_AUTH_ENABLED` now honors process environment variables before falling back to `.env`.
 - 🐛 **历史报告狙击点位显示原始文本** (#452) — 历史详情页现优先展示 `raw_result.dashboard.battle_plan.sniper_points` 中的原始字符串，避免 `analysis_history` 数值列把区间、说明文字或复杂点位压缩成单个数字；保留原有数值列作为回退
 
 ### Changed
 - 🔎 **Fetcher failure observability** — historical data logs now record fetcher start/success/failure with elapsed time, explicit failover transitions, and clearer final outcomes; Efinance/Eastmoney failures now include upstream endpoint and normalized categories such as `remote_disconnect` and `timeout`; Akshare 新浪/腾讯实时行情日志 now also include upstream endpoint and classified failures for HTTP status, disconnects, and malformed payloads
 
 ### Added
+- **Golden-cross and news-intel CLI handlers** — added modular command handlers for `--golden-cross`, `--news-intel`, `--news-intel-once`, and `--news-intel-backfill`.
+- **Environment template** — added `.env.example` with safe defaults for core runtime, Web UI auth, market scan, golden-cross screening, and news intelligence configuration.
 - **Agent 问股导出与发送** (#495) — 问股页面新增「导出会话」按钮，将会话保存为本地 .md 文件；新增「发送」按钮，将会话发送到已配置的通知渠道（企业微信/飞书/邮件等）；新增 `POST /api/v1/agent/chat/send` 接口
 - **Agent 问股后台执行** (#495) — 问股分析在切换页面后继续执行，不中断；完成时在 Dock 问股图标显示角标提示；切换会话或新建会话时自动取消进行中的流式请求
 - **Report Engine P0** — Pydantic schema validation for LLM JSON output; Jinja2 templates (`report_markdown.j2`, `report_wechat.j2`, `report_brief.j2`) with fallback to legacy string concatenation; content integrity checks with conditional retry and placeholder fill; brief mode (`REPORT_TYPE=brief`) for 3-5 sentence summaries; history comparison service for signal changes across recent analyses
