@@ -9,14 +9,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Added FastBull Chinese express-news driven stock discovery, including CLI/API/Web entry points and a ranked candidate pool.
+- Added a local FastBull JSON cache with a 5-second Web-service collector, 5-second Web refresh, and 7-day retention for discovery analysis and future backtesting.
+- Added backtest-ready news discovery trade plans with concrete entry zones, breakout triggers, stop-loss, take-profit,
+  position percentage, and deterministic `rule_id` values.
+- Added an immediate news discovery decision label (`买` / `等` / `不买`) separate from the underlying entry strategy.
+
 ### Fixed
 - **CLI merge conflict recovery** — resolved unresolved merge conflicts in `main.py`, `data_provider/base.py`, and `src/overnight_holding/screener.py`; restored the modular CLI entrypoint and shared full-market quote access.
 - **News storage API compatibility** — kept `get_recent_news(code, days, limit)` for history callers and moved news-intel dedupe reads to `get_recent_news_by_hours(hours, limit)`.
 - **Runtime-only analyzer failures** — `MarketTrendAnalyzer` now uses the existing `DataFetcherManager.get_daily_data()` API, and multi-factor sentiment scoring initializes its database dependency.
 - **Admin auth env handling** — `ADMIN_AUTH_ENABLED` now honors process environment variables before falling back to `.env`.
+- **News discovery realtime quote high/low parsing** — fixed Tencent quote field mapping so discovery buy zones and
+  breakout labels use actual intraday high/low values instead of treating the last-trade bundle as the low price.
 - 🐛 **历史报告狙击点位显示原始文本** (#452) — 历史详情页现优先展示 `raw_result.dashboard.battle_plan.sniper_points` 中的原始字符串，避免 `analysis_history` 数值列把区间、说明文字或复杂点位压缩成单个数字；保留原有数值列作为回退
 
 ### Changed
+- News discovery realtime confirmation now defaults on and enriches final candidates with a Tencent batch quote fast
+  path plus per-code fallback instead of requiring a full-market realtime pull before ranking.
+- News discovery now separates FastBull fetch page size from scoring scope: the collector still fetches `pageSize=100`,
+  while candidate scoring defaults to the full local 7-day cache (`limit=0`).
+- News discovery company-prefix resolution now uses exact/code-only matching for full-cache scans, avoiding slow fuzzy
+  name matching across thousands of FastBull items.
+- News discovery candidate `score` is now normalized to a 0-100 display scale, with the cumulative heat retained as
+  `raw_score`.
 - 🔎 **Fetcher failure observability** — historical data logs now record fetcher start/success/failure with elapsed time, explicit failover transitions, and clearer final outcomes; Efinance/Eastmoney failures now include upstream endpoint and normalized categories such as `remote_disconnect` and `timeout`; Akshare 新浪/腾讯实时行情日志 now also include upstream endpoint and classified failures for HTTP status, disconnects, and malformed payloads
 
 ### Added

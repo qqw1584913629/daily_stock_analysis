@@ -270,4 +270,47 @@ def parse_arguments() -> argparse.Namespace:
         help='Backfill news intelligence for the latest HOURS hours'
     )
 
+    parser.add_argument(
+        '--discover-from-news',
+        action='store_true',
+        help='Discover stock candidates from FastBull express news'
+    )
+
+    parser.add_argument(
+        '--news-limit',
+        type=int,
+        default=None,
+        help='Maximum cached FastBull news items to scan; 0 scans all local 7-day cache'
+    )
+
+    parser.add_argument(
+        '--discover-top-n',
+        type=int,
+        default=None,
+        help='Maximum number of news-driven stock candidates'
+    )
+
+    parser.add_argument(
+        '--feed-mode',
+        type=str,
+        choices=['all', 'recommend'],
+        default='all',
+        help='FastBull feed mode for news discovery'
+    )
+
+    discovery_market_group = parser.add_mutually_exclusive_group()
+    discovery_market_group.add_argument(
+        '--market-confirm',
+        dest='market_confirm',
+        action='store_true',
+        default=None,
+        help='Enable realtime market confirmation in news discovery'
+    )
+    discovery_market_group.add_argument(
+        '--no-market-confirm',
+        dest='market_confirm',
+        action='store_false',
+        help='Skip realtime market confirmation in news discovery'
+    )
+
     return parser.parse_args()

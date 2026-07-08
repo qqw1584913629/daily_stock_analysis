@@ -163,6 +163,19 @@ class Config:
     news_intel_analysis_model: str = "gpt-4o-mini"  # Deep analysis model
     news_intel_dedup_window_hours: int = 24  # Deduplication window in hours
 
+    # === News-driven discovery ===
+    news_discovery_fastbull_enabled: bool = True
+    news_discovery_fastbull_locale: str = "cn"
+    news_discovery_fastbull_timeout: float = 12.0
+    news_discovery_fastbull_page_size: int = 100
+    news_discovery_default_limit: int = 0
+    news_discovery_default_top_n: int = 20
+    news_discovery_include_market: bool = True
+    news_discovery_cache_enabled: bool = True
+    news_discovery_cache_path: str = "data/news/fastbull_express_news.json"
+    news_discovery_poll_interval_seconds: float = 5.0
+    news_discovery_retention_days: int = 7
+
     # === Agent 模式配置 ===
     agent_mode: bool = False
     agent_max_steps: int = 10
@@ -723,6 +736,43 @@ class Config:
             news_intel_filter_model=os.getenv('NEWS_INTEL_FILTER_MODEL', 'gemini/gemini-1.5-flash'),
             news_intel_analysis_model=os.getenv('NEWS_INTEL_ANALYSIS_MODEL', 'gpt-4o-mini'),
             news_intel_dedup_window_hours=max(1, int(os.getenv('NEWS_INTEL_DEDUP_WINDOW_HOURS', '24'))),
+            news_discovery_fastbull_enabled=os.getenv(
+                'NEWS_DISCOVERY_FASTBULL_ENABLED', 'true'
+            ).lower() == 'true',
+            news_discovery_fastbull_locale=os.getenv('NEWS_DISCOVERY_FASTBULL_LOCALE', 'cn').strip() or 'cn',
+            news_discovery_fastbull_timeout=max(
+                3.0,
+                float(os.getenv('NEWS_DISCOVERY_FASTBULL_TIMEOUT', '12')),
+            ),
+            news_discovery_fastbull_page_size=max(
+                1,
+                min(100, int(os.getenv('NEWS_DISCOVERY_FASTBULL_PAGE_SIZE', '100'))),
+            ),
+            news_discovery_default_limit=max(
+                0,
+                min(50000, int(os.getenv('NEWS_DISCOVERY_DEFAULT_LIMIT', '0'))),
+            ),
+            news_discovery_default_top_n=max(
+                1,
+                min(100, int(os.getenv('NEWS_DISCOVERY_DEFAULT_TOP_N', '20'))),
+            ),
+            news_discovery_include_market=os.getenv(
+                'NEWS_DISCOVERY_INCLUDE_MARKET', 'true'
+            ).lower() == 'true',
+            news_discovery_cache_enabled=os.getenv(
+                'NEWS_DISCOVERY_CACHE_ENABLED', 'true'
+            ).lower() == 'true',
+            news_discovery_cache_path=os.getenv(
+                'NEWS_DISCOVERY_CACHE_PATH', 'data/news/fastbull_express_news.json'
+            ).strip() or 'data/news/fastbull_express_news.json',
+            news_discovery_poll_interval_seconds=max(
+                1.0,
+                float(os.getenv('NEWS_DISCOVERY_POLL_INTERVAL_SECONDS', '5')),
+            ),
+            news_discovery_retention_days=max(
+                1,
+                int(os.getenv('NEWS_DISCOVERY_RETENTION_DAYS', '7')),
+            ),
             agent_mode=os.getenv('AGENT_MODE', 'false').lower() == 'true',
             agent_max_steps=int(os.getenv('AGENT_MAX_STEPS', '10')),
             agent_skills=[s.strip() for s in os.getenv('AGENT_SKILLS', '').split(',') if s.strip()],

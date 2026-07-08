@@ -11,7 +11,7 @@ API v1 路由聚合
 
 from fastapi import APIRouter
 
-from api.v1.endpoints import analysis, auth, history, stocks, backtest, system_config, agent
+from api.v1.endpoints import agent, analysis, auth, backtest, discovery, history, stocks, system_config
 
 # 创建 v1 版本主路由
 router = APIRouter(prefix="/api/v1")
@@ -32,6 +32,12 @@ router.include_router(
     analysis.router,
     prefix="/analysis",
     tags=["Analysis"]
+)
+
+router.include_router(
+    discovery.router,
+    prefix="/discovery",
+    tags=["Discovery"]
 )
 
 router.include_router(

@@ -103,6 +103,28 @@ def _get_akshare_name_to_code() -> Optional[Dict[str, str]]:
         return None
 
 
+def resolve_name_to_code_exact(name: str) -> Optional[str]:
+    """
+    Resolve a stock name with exact/code-only matching.
+
+    This avoids pinyin and fuzzy scans, so high-volume news discovery can
+    resolve company prefixes without doing thousands of expensive comparisons.
+    """
+    if not name or not isinstance(name, str):
+        return None
+    s = name.strip()
+    if not s:
+        return None
+
+    if _is_code_like(s):
+        return _normalize_code(s)
+
+    akshare_map = _get_akshare_name_to_code()
+    if akshare_map:
+        return akshare_map.get(s)
+    return None
+
+
 def resolve_name_to_code(name: str) -> Optional[str]:
     """
     Resolve stock name to code.

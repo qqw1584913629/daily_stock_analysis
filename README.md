@@ -199,7 +199,24 @@ python main.py --golden-cross --signal-type golden_cross --golden-top-n 20
 
 # 可选：执行一次新闻情报分析
 python main.py --news-intel-once
+
+# 可选：从 FastBull 中文快讯发现今日候选股票；默认扫描本地近 7 天全部缓存
+python main.py --discover-from-news --discover-top-n 20
+
+# 临时只扫最近 N 条缓存时再指定 --news-limit；0 表示近 7 天全部
+python main.py --discover-from-news --news-limit 500 --discover-top-n 20
+
+# 默认会对候选股逐只读取实时行情做确认；行情源很慢时可临时关闭
+python main.py --discover-from-news --no-market-confirm
 ```
+
+启动 Web 服务后，系统会默认每 5 秒以 `pageSize=100` 抓取一次 FastBull 中文快讯，去重后写入
+`data/news/fastbull_express_news.json`。新闻发现页每 5 秒从本地数据源自动刷新一次，
+首页指标里的“本地快讯”是近 7 天累计总量，“本次扫描”默认也是近 7 天全部缓存。
+CLI/API/Web 都会优先读取本地近 7 天快讯进行分析，这份 JSON 也可以作为后续回测依据。
+候选结果会返回结构化 `trade_plan`，包含买入区间、突破触发价、止损、止盈、仓位和 `rule_id`，
+便于后续按同一规则做历史回测。
+实时行情确认会使用校正后的日内最高/最低价字段，避免异常高低价污染买点和突破判断。
 
 > Docker 部署、定时任务配置请参考 [完整指南](docs/full-guide.md)
 > 桌面客户端打包请参考 [桌面端打包说明](docs/desktop-package.md)

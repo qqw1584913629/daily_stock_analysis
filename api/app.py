@@ -31,6 +31,10 @@ from api.v1 import api_v1_router
 from api.middlewares.auth import add_auth_middleware
 from api.middlewares.error_handler import add_error_handlers
 from api.v1.schemas.common import HealthResponse
+from src.config import get_config
+from src.news_intel.fastbull_client import FastBullExpressClient
+from src.news_intel.fastbull_collector import FastBullNewsCacheCollector
+from src.news_intel.fastbull_store import FastBullNewsStore
 from src.services.system_config_service import SystemConfigService
 
 
@@ -38,9 +42,37 @@ from src.services.system_config_service import SystemConfigService
 async def app_lifespan(app: FastAPI):
     """Initialize and release shared services for the app lifecycle."""
     app.state.system_config_service = SystemConfigService()
+    config = get_config()
+    app.state.fastbull_news_collector = None
+
+    if getattr(config, "news_discovery_fastbull_enabled", True) and getattr(
+        config, "news_discovery_cache_enabled", True
+    ):
+        store = FastBullNewsStore(
+            getattr(config, "news_discovery_cache_path", "data/news/fastbull_express_news.json"),
+            retention_days=getattr(config, "news_discovery_retention_days", 7),
+        )
+        client = FastBullExpressClient(
+            locale=getattr(config, "news_discovery_fastbull_locale", "cn"),
+            timeout=getattr(config, "news_discovery_fastbull_timeout", 12.0),
+        )
+        collector = FastBullNewsCacheCollector(
+            client=client,
+            store=store,
+            interval_seconds=getattr(config, "news_discovery_poll_interval_seconds", 5.0),
+            page_size=getattr(config, "news_discovery_fastbull_page_size", 100),
+            feed_mode="all",
+        )
+        collector.start()
+        app.state.fastbull_news_collector = collector
+
     try:
         yield
     finally:
+        collector = getattr(app.state, "fastbull_news_collector", None)
+        if collector is not None:
+            collector.stop()
+            delattr(app.state, "fastbull_news_collector")
         if hasattr(app.state, "system_config_service"):
             delattr(app.state, "system_config_service")
 
@@ -135,7 +167,8 @@ def create_app(static_dir: Optional[Path] = None) -> FastAPI:
   h1{font-size:1.25rem;color:#38bdf8;margin-bottom:.75rem}
   p{font-size:.9rem;line-height:1.7;color:#94a3b8;margin-bottom:.5rem}
   code{background:#1e293b;padding:2px 8px;border-radius:4px;font-size:.85rem;color:#67e8f9}
-  .hint{margin-top:1.25rem;padding:.75rem 1rem;border-left:3px solid #f59e0b;background:#1c1917;border-radius:0 6px 6px 0}
+  .hint{margin-top:1.25rem;padding:.75rem 1rem;border-left:3px solid #f59e0b;
+        background:#1c1917;border-radius:0 6px 6px 0}
   .hint p{color:#fbbf24;margin:0}
   a{color:#38bdf8;text-decoration:none}
   a:hover{text-decoration:underline}
@@ -147,7 +180,8 @@ def create_app(static_dir: Optional[Path] = None) -> FastAPI:
 <p><code>cd apps/dsa-web &amp;&amp; npm install &amp;&amp; npm run build</code></p>
 <p>Or start with auto-build:</p>
 <p><code>python main.py --serve-only</code></p>
-<div class="hint"><p>If you only need the API, visit <a href="/docs">/docs</a> for the interactive API documentation.</p></div>
+<div class="hint"><p>If you only need the API, visit <a href="/docs">/docs</a>
+for the interactive API documentation.</p></div>
 <p class="status">API Version 1.0.0 &bull; <a href="/api/health">/api/health</a></p>
 </div></body></html>"""
 

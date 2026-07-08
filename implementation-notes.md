@@ -107,3 +107,46 @@ src/notification/transports/wecom.py
 - Follow-up completion pass: made `src.services` and `data_provider` package exports lazy via module-level `__getattr__`, then verified package import no longer eagerly loads `src.services.task_service` or `data_provider.base` while `from ... import ...` compatibility remains intact.
 - Cleaned added Python comments/docstrings that contained Chinese text in the new/modified code paths. Business strings, prompts, report output, and allowed Chinese data values were left untouched.
 - Final verification rerun: full `compileall`, targeted `py_compile`, CLI probes for `--golden-cross` and `--news-intel-once`, storage method signature inspection, conflict/static-mapping/missing-method searches, `git diff --check`, and `npm run build`.
+
+## 2026-07-06 FastBull news-driven discovery
+
+- Treated stock analysis as the final review layer, not the discovery entry point. The new flow starts from FastBull Chinese express news and outputs ranked stock candidates.
+- Used the FastBull `Lang: zh-cn` header with the `/cn/express-news` referer so the feed returns Chinese titles.
+- Implemented the first discovery pass as deterministic rules plus static concept maps and optional realtime quote confirmation. LLM analysis remains optional future enhancement instead of a hard dependency.
+- Added `/api/v1/discovery/news`, `python main.py --discover-from-news`, and a Web `/discovery` page for the same pipeline.
+- Candidate scoring combines event type, sentiment, recency, direct stock mention, industry/concept mapping, quote movement, volume ratio, turnover, and risk flags.
+- Added a per-service prefix resolution cache and skipped common non-A-share FastBull prefixes for the full confirmation path.
+- Defaulted realtime market confirmation off for discovery entry points because the news feed should load even when quote providers are slow; users can opt in with `--market-confirm` or the Web toggle. Online company-prefix resolution is also limited to that confirmation path so the default Web page is not blocked by loading a full A-share name table.
+- Added retry handling around the FastBull request because the public endpoint can occasionally reset a connection even when a second request succeeds.
+- Added a local FastBull JSON cache at `data/news/fastbull_express_news.json`. The FastAPI lifespan starts a 5-second collector that fetches FastBull, deduplicates by news ID, prunes older than 7 days, and writes atomically for later analysis/backtesting.
+- Changed discovery to read recent local cache first. If the cache is empty, it seeds one FastBull page into the JSON file so a fresh install still produces data, then later requests read the local cache.
+- The Web discovery page also refreshes every 5 seconds from the API, with an in-flight request guard so a slow request does not create overlapping refreshes.
+- Split discovery counts into `total_news_count` for the accumulated local 7-day cache and `news_count` for the current scan window. The Web metric now shows both so the 100-row scan limit is not mistaken for cache size.
+
+## 2026-07-06 realtime confirmation default
+
+- Changed news discovery market confirmation to default on in config and the Web discovery page because the user expects the candidate detail fields to show realtime quote data by default.
+- Replaced the discovery entry-point dependency on `DataFetcherManager.get_all_realtime_quotes()` with per-candidate `get_realtime_quote(code)` enrichment after candidate generation. This keeps FastBull news analysis usable when AkShare/Eastmoney full-market endpoints reset connections.
+- Added a discovery-only Tencent batch quote fast path before the normal per-code fallback. This avoids the Tushare-first global priority from making the 5-second Web refresh wait several seconds per candidate.
+- The realtime enrichment window is wider than the requested display count because quote adjustments can change final ranking; slow per-code fallback is still limited to the requested display count.
+- Kept `--no-market-confirm` and the Web checkbox as the escape hatch for slow or unavailable realtime quote providers.
+
+## 2026-07-08 full-cache discovery scoring
+
+- Separated FastBull collection page size from discovery scoring scope. `NEWS_DISCOVERY_FASTBULL_PAGE_SIZE=100` controls each upstream FastBull fetch, while `NEWS_DISCOVERY_DEFAULT_LIMIT=0` means scoring reads the full local 7-day cache.
+- Kept manual scan limiting available through `--news-limit` and the Web scan-count input for temporary speedups or debugging; `0` is the all-cache mode.
+- Changed discovery prefix resolution to use exact/code-only name matching instead of the full pinyin/fuzzy resolver. The full resolver remains available elsewhere, but exact matching keeps 7-day cache scoring responsive.
+- Changed candidate `score` from cumulative raw heat to a normalized 0-100 display score using a saturating curve. The original cumulative value is returned as `raw_score` for debugging and score explanation.
+- Added a Web display guard that clamps the visible candidate score to 0-100 and shows the cumulative `raw_score` separately as raw heat, so the ranked pool no longer mixes display score and accumulated heat.
+- Added deterministic `trade_plan` output for news discovery candidates. The plan includes entry zone, trigger price, stop-loss, take-profit, position percentage, and `rule_id`, so later backtests can replay the same buy-point logic instead of relying on vague labels.
+- Chose a conservative first trade-plan rule set: high-risk/bearish candidates become cash signals, missing quote data returns `wait_market_data`, large intraday spikes require pullback entries, and quote-confirmed strength uses breakout triggers.
+- Changed Web discovery auto-refresh to preserve the currently selected stock when it still exists in the refreshed candidate list. The view only falls back to the first ranked candidate when the prior stock disappears.
+- Split trade-plan display into immediate `decision_label` (`买` / `等` / `不买`) and strategy `entry_label` (`突破买` / `区间买` / `等回踩`). The ranked pool now shows the immediate decision first so users do not need to infer whether a conditional buy point is actionable.
+
+## 2026-07-08 discovery quote parser review
+
+- Reviewed the news discovery module as a research/candidate-pool system rather than an unattended trading system.
+- Found that the Tencent realtime quote parser used the low-price field as `high` and the last-trade bundle as `low`, which made many candidates look like immediate breakout buys.
+- Fixed the Tencent field mapping in both the discovery batch parser and the normal AkShare realtime fallback parser: field 33 is intraday high, field 34 is intraday low, and field 35 is the last-trade bundle.
+- Added parser coverage for both code paths. Full `pytest` could not run in this Python environment because `pytest` is not installed, so targeted direct parser validation was used after `compileall`.
+- After the fix, a direct discovery run on the local 7-day cache reported zero `high < low` candidates and produced a healthier mix of `买` / `等` / `不买` decisions instead of making most quote-confirmed candidates look like breakout buys.

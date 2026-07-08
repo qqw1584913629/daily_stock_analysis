@@ -130,6 +130,11 @@ def main() -> int:
 
             return handle_news_intel(args, config)
 
+        if getattr(args, 'discover_from_news', False):
+            from src.cli.commands.discover_from_news import handle as handle_discover_from_news
+
+            return handle_discover_from_news(args, config)
+
         if getattr(args, 'backtest', False):
             from src.cli.commands.backtest import handle as handle_backtest
 
