@@ -350,6 +350,112 @@ class NewsSignal(Base):
     def __repr__(self) -> str:
         return f"<NewsSignal(news_id={self.news_id}, sentiment={self.sentiment}, confidence={self.confidence})>"
 
+class DiscoverySignalSnapshot(Base):
+    """Versioned discovery signal snapshots for backtests and research."""
+
+    __tablename__ = 'discovery_signal_snapshots'
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+
+    signal_key = Column(String(128), nullable=False, unique=True, index=True)
+    signal_version = Column(String(32), nullable=False, index=True)
+    generated_at = Column(DateTime, nullable=False, index=True)
+    generated_date = Column(Date, nullable=False, index=True)
+
+    source = Column(String(32), nullable=False, index=True)
+    feed_mode = Column(String(16), nullable=False, index=True)
+
+    code = Column(String(10), nullable=False, index=True)
+    name = Column(String(64), nullable=False)
+    score = Column(Float)
+    raw_score = Column(Float)
+    confidence = Column(Float)
+    sentiment = Column(String(16), index=True)
+    action = Column(String(16), index=True)
+
+    mapping_source = Column(String(32), index=True)
+    mapping_confidence = Column(Float)
+    mapping_counts_json = Column(Text)
+    sectors_json = Column(Text)
+    event_types_json = Column(Text)
+    news_ids_json = Column(Text)
+    triggers_json = Column(Text)
+
+    quote_json = Column(Text)
+    technical_context_json = Column(Text)
+    market_filter_json = Column(Text)
+    risk_flags_json = Column(Text)
+    features_json = Column(Text)
+
+    rule_id = Column(String(64), index=True)
+    entry_signal = Column(String(32), index=True)
+    entry_label = Column(String(32))
+    backtest_signal = Column(String(16), index=True)
+    decision_signal = Column(String(32), index=True)
+    decision_label = Column(String(16))
+    is_actionable = Column(Boolean, default=False, index=True)
+
+    planned_entry_price = Column(Float)
+    current_price = Column(Float)
+    entry_low = Column(Float)
+    entry_high = Column(Float)
+    trigger_price = Column(Float)
+    stop_loss = Column(Float)
+    take_profit = Column(Float)
+    risk_reward = Column(Float)
+    position_pct = Column(Integer, default=0)
+    valid_for_days = Column(Integer, default=1)
+    invalid_reason = Column(String(255))
+    decision_reason = Column(Text)
+    notes_json = Column(Text)
+
+    created_at = Column(DateTime, default=datetime.now, index=True)
+
+    __table_args__ = (
+        Index('ix_discovery_signal_code_generated', 'code', 'generated_at'),
+        Index('ix_discovery_signal_rule_generated', 'rule_id', 'generated_at'),
+        Index('ix_discovery_signal_decision_generated', 'decision_signal', 'generated_at'),
+    )
+
+
+class DataQualityAuditDaily(Base):
+    """Daily aggregated data-quality audit metrics."""
+
+    __tablename__ = 'data_quality_audit_daily'
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+
+    audit_date = Column(Date, nullable=False, index=True)
+    scope = Column(String(32), nullable=False, index=True)
+    provider = Column(String(64), nullable=False, index=True)
+    dataset = Column(String(32), nullable=False, index=True)
+
+    total_checked = Column(Integer, default=0)
+    success_count = Column(Integer, default=0)
+    failure_count = Column(Integer, default=0)
+    missing_count = Column(Integer, default=0)
+    anomaly_high_low_count = Column(Integer, default=0)
+    zero_amount_count = Column(Integer, default=0)
+    st_count = Column(Integer, default=0)
+    suspended_count = Column(Integer, default=0)
+    limit_up_count = Column(Integer, default=0)
+    limit_down_count = Column(Integer, default=0)
+
+    details_json = Column(Text)
+    created_at = Column(DateTime, default=datetime.now, index=True)
+    updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now, index=True)
+
+    __table_args__ = (
+        UniqueConstraint(
+            'audit_date',
+            'scope',
+            'provider',
+            'dataset',
+            name='uix_data_quality_audit_daily_scope_provider_dataset',
+        ),
+        Index('ix_data_quality_audit_scope_date', 'scope', 'audit_date'),
+    )
+
 
 class BacktestSummary(Base):
     """回测汇总指标（按股票或全局）。"""

@@ -208,6 +208,9 @@ python main.py --discover-from-news --news-limit 500 --discover-top-n 20
 
 # 默认会对候选股逐只读取实时行情做确认；行情源很慢时可临时关闭
 python main.py --discover-from-news --no-market-confirm
+
+# 可选：回测新闻发现快照，按 rule_id 汇总胜率/收益/止盈止损命中率
+python main.py --discover-backtest --discover-backtest-days 30 --discover-backtest-horizon 5
 ```
 
 启动 Web 服务后，系统会默认每 5 秒以 `pageSize=100` 抓取一次 FastBull 中文快讯，去重后写入
@@ -217,6 +220,10 @@ CLI/API/Web 都会优先读取本地近 7 天快讯进行分析，这份 JSON �
 候选结果会返回结构化 `trade_plan`，包含买入区间、突破触发价、止损、止盈、仓位和 `rule_id`，
 便于后续按同一规则做历史回测。
 实时行情确认会使用校正后的日内最高/最低价字段，避免异常高低价污染买点和突破判断。
+新闻发现会把每次返回的候选信号追加到 `data/news/discovery_signal_snapshots.jsonl`，保存
+`generated_at`、`code`、触发快讯、行情快照、映射来源、技术/市场过滤、买点和风控字段。
+`买` 标签现在会同时检查新闻映射置信度、评分、量能/换手、盈亏比、非涨停附近、板块/市场过滤和
+均线/前高位置；概念链候选默认只给“等”，除非这些过滤全部达标。
 
 > Docker 部署、定时任务配置请参考 [完整指南](docs/full-guide.md)
 > 桌面客户端打包请参考 [桌面端打包说明](docs/desktop-package.md)
@@ -250,6 +257,37 @@ CLI/API/Web 都会优先读取本地近 7 天快讯进行分析，这份 JSON �
 📢 最新动态: 【最新消息】舆情显示公司是AI PCB微钻领域龙头，深度绑定全球头部PCB/载板厂。2月5日主力资金净卖出3.63亿元，需关注后续资金流向。
 
 ---
+
+## Discovery research data
+
+- Discovery signals are now persisted in SQLite by default and versioned with
+  `signal_version`, `rule_id`, `generated_at`, `news_ids`, and a `features`
+  snapshot.
+- The legacy `NEWS_DISCOVERY_SNAPSHOT_PATH` JSONL file is still accepted as an
+  import source so older signal history can be migrated forward automatically.
+- `/api/v1/discovery/data-quality` exposes recent aggregated data-quality audit
+  rows for FastBull news, realtime quote enrichment, and daily-bar context.
+- `/api/v1/discovery/dashboard` exposes research metrics such as today's
+  signal distribution, rule summaries, event-type effectiveness, and
+  mapping-source false-positive tendency.
+- The dashboard payload now also carries a lightweight `backtest_overview`
+  summary (assumptions, status counts, evaluated/completed/accepted counts), so
+  the Web research page does not need to issue a second full backtest request
+  just to render execution assumptions and portfolio status mix.
+- Discovery backtests now run with explicit execution assumptions instead of
+  naive snapshot replay: default T+1 entry, minimum holding days, configurable
+  fill mode, transaction costs, signal expiry, and same-day signal de-duplication.
+- The discovery backtest API/CLI returns the resolved assumptions, status-count
+  breakdown, and duplicate-drop counts so rule research is auditable.
+- The backtest engine now also applies portfolio caps and microstructure guards:
+  locked limit-up days block entries, locked limit-down days can delay stop-loss
+  exits, and accepted trades are filtered by max positions, daily new entries,
+  single-position caps, sector caps, and consecutive-loss size reduction.
+- Discovery backtests now prefetch reusable daily bars once per stock code
+  within a run and skip signals whose full forward replay window has not elapsed
+  yet, which keeps the research view responsive enough for interactive use.
+- Architecture notes live in
+  `docs/architecture/news_discovery_research_system.md`.
 生成时间: 18:00
 ```
 

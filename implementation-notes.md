@@ -150,3 +150,80 @@ src/notification/transports/wecom.py
 - Fixed the Tencent field mapping in both the discovery batch parser and the normal AkShare realtime fallback parser: field 33 is intraday high, field 34 is intraday low, and field 35 is the last-trade bundle.
 - Added parser coverage for both code paths. Full `pytest` could not run in this Python environment because `pytest` is not installed, so targeted direct parser validation was used after `compileall`.
 - After the fix, a direct discovery run on the local 7-day cache reported zero `high < low` candidates and produced a healthier mix of `买` / `等` / `不买` decisions instead of making most quote-confirmed candidates look like breakout buys.
+
+## 2026-07-08 discovery signal hardening and snapshots
+
+- Split stock-news mapping quality into explicit sources: `direct_stock`, `direct_prefix`, `industry`, and `concept`. Direct mentions keep the highest confidence, while concept-chain matches get lower confidence and repeated concept/industry matches have reduced marginal score contribution.
+- Tightened the immediate `买` label. Price inside the entry zone is no longer sufficient; the candidate must also pass score, risk/reward, volume/turnover, non-limit-up, market trend, sector strength, and technical position checks. Concept-chain candidates are especially strict and fall back to `等` unless all filters are available and pass.
+- Added cached technical context for top candidates using MA5/MA10/MA20, ATR14, 20-day prior high, trend score, and price-position score. Added cached market index and sector-ranking context to avoid making the 5-second Web refresh pull all market data every tick.
+- Added `DiscoverySignalSnapshotStore`, a JSONL snapshot store at `data/news/discovery_signal_snapshots.jsonl`. Each returned candidate snapshot stores `generated_at`, stock code/name, score, mapping source/confidence, trigger news IDs, quote snapshot, technical/market filters, `rule_id`, entry zone, stop-loss, take-profit, and decision fields.
+- Added `DiscoveryBacktestService` plus `GET /api/v1/discovery/backtest` and `python main.py --discover-backtest`. This backtest reads discovery snapshots directly and groups metrics by `rule_id`, including win rate, average return, max drawdown, take-profit hit rate, and stop-loss hit rate.
+- Kept discovery backtests separate from the existing `analysis_history` backtest because discovery signals are rule/snapshot based and should not be inferred from LLM report text.
+
+## 2026-07-08 discovery data foundation and architecture
+
+- Replaced the discovery snapshot write path with a SQLite-backed store built on the repo's existing `DatabaseManager` and ORM base. The old JSONL path is still accepted as a legacy import source so previously collected signals can be migrated into the database without a one-off script.
+- Versioned every stored discovery signal with `signal_version`, `rule_id`, `generated_at`, `news_ids`, and a `features` snapshot. This keeps future rule tuning/backtests tied to the exact signal payload that was emitted at the time.
+- Added a daily aggregated data-quality audit table for discovery pipelines. The first pass records missing FastBull fields, realtime quote gaps/failures, abnormal high/low relationships, zero-amount daily bars, ST counts, rough limit-up/limit-down counts, and provider/source mix.
+- Added `/api/v1/discovery/data-quality` so the audit layer is queryable from the product instead of staying hidden in logs.
+- Added `/api/v1/discovery/dashboard` as the first research-metrics aggregation layer. It computes today's signal count, buy/wait/avoid distribution, rule-level 30-day backtest summaries, event-type effectiveness, and mapping-source false-positive tendency from stored signals plus backtest outcomes.
+- Architecture direction from this point:
+  - ingestion layer: FastBull cache + market/daily fetchers + data-quality audits
+  - signal layer: deterministic news mapping/classification + versioned signal snapshots
+  - simulation layer: discovery-specific backtest engine with increasingly realistic execution rules
+  - research layer: dashboard/statistics endpoints and later UI panels for rule tuning
+- Tradeoff: the current dashboard is backend-first. I kept the aggregation logic behind service classes and API schemas first, because stable metric definitions matter more than rushing a UI that would later need to be re-labeled or re-queried.
+
+## 2026-07-08 discovery backtest execution realism
+
+- Upgraded the discovery backtest engine from snapshot replay to an assumption-driven simulation layer. The engine now exposes a stable execution contract instead of hiding these choices in ad hoc math.
+- Defaulted the engine to A-share style `T+1` entry plus `min_hold_days=1`. This keeps discovery research closer to how a personal discretionary execution flow can actually behave.
+- Added three fill modes: `trigger`, `close`, and `next_open`. `trigger` stays the default because the discovery system already emits concrete entry zones / breakout prices and should be able to test them directly.
+- Added slippage, commission, and stamp-tax handling directly inside the discovery backtest engine. I returned both gross return and net return (`simulated_return_pct`) plus `cost_drag_pct` so future dashboards can separate rule quality from execution friction.
+- Same-stock same-day signals are now deduplicated by default before backtesting. The tie-break keeps the strongest daily signal (buy priority, actionable flag, score, raw score, latest timestamp) because the 5-second discovery refresh would otherwise inflate the apparent opportunity count.
+- Signal expiry now comes from the stored `trade_plan.valid_for_days` by default, with an override knob in config / CLI / API when you want research experiments on wider or narrower validity windows.
+
+## 2026-07-08 discovery portfolio and microstructure realism
+
+- Added the next simulation layer above single-signal replay: a portfolio overlay that filters completed trades by concurrent-position cap, same-day new-entry cap, single-position cap, sector cap, and consecutive-loss size reduction.
+- Kept the overlay attached to the discovery backtest service instead of pushing it into `discovery.py`. That keeps signal generation deterministic and lets the same stored signal be replayed under multiple portfolio policies later.
+- Added A-share microstructure guards directly into execution simulation:
+  - locked limit-up days block buys
+  - locked limit-down days can delay stop-loss and window-end exits
+- Chose to expose both raw signal status and portfolio acceptance fields on each backtest item. This is an important design choice: signal quality and portfolio admissibility are related but not the same thing.
+- Added `portfolio_summary` to the backtest/dashboard payload so later UI work can show accepted-vs-rejected trades without recomputing policy logic in the frontend.
+
+## 2026-07-08 discovery research UI and boundary pass
+
+- Finished the `DiscoveryPage` split into two user-facing work modes instead of one mixed surface:
+  - candidate workspace = 5-second operator view for the current ranked pool
+  - research workspace = slower diagnostic view for dashboard, backtest, and data-quality metrics
+- Kept research calculations backend-owned. The frontend only renders `/api/v1/discovery/dashboard`, `/api/v1/discovery/backtest`, and `/api/v1/discovery/data-quality` responses and does not recompute rule metrics or portfolio policy locally.
+- Preserved the selected candidate code across candidate refreshes so the 5-second polling loop does not reset the user's inspection context on every update.
+- Chose not to force a large backend split of `src/news_intel/discovery.py` in the same pass even though it is now large. The rule set is still actively changing, so the safer move right now is to stabilize the public boundaries (`snapshot_store`, `backtest`, `dashboard`, typed API payloads) and document the next extraction plan before slicing internals.
+- Current high-value extraction targets for the next architecture pass:
+  - `src/news_intel/discovery.py` -> `mapping.py`, `quote_enrichment.py`, `technical_context.py`, `trade_plan.py`
+  - `src/news_intel/discovery_backtest.py` -> `execution.py`, `portfolio_overlay.py`
+  - `apps/dsa-web/src/pages/DiscoveryPage.tsx` -> `pages/discovery/CandidateWorkspace.tsx`, `ResearchWorkspace.tsx`, `CandidateDetail.tsx`
+- Verification for this pass:
+  - `python -m compileall -q main.py api src data_provider tests`
+  - `npm run build` in `apps/dsa-web`
+  - direct invocation of the 12 `test_discovery_*` regression tests in `tests/test_news_discovery.py` because `pytest` is unavailable in the local Python runtime
+
+## 2026-07-08 discovery research performance stabilization
+
+- The first research-page rewrite exposed an architecture problem: the Web page was calling both `/api/v1/discovery/dashboard` and `/api/v1/discovery/backtest`, while the dashboard service itself already ran a backtest internally. That duplicated the heaviest workload.
+- I kept the detailed backtest endpoint for CLI/API experiments, but changed the dashboard contract to include a `backtest_overview` block (engine version, assumptions, status counts, evaluated/completed/accepted counts). The Web research page now uses that summary instead of triggering a second full replay.
+- The research workspace refresh cadence is now 120 seconds instead of 30 seconds. The candidate workspace remains 5 seconds because it is an operator-facing live surface; the research workspace is diagnostic and should avoid hammering heavier replay endpoints.
+- Discovery backtests now prefetch reusable daily bars once per stock code per run instead of fetching forward bars independently for every stored signal snapshot. In the current local dataset this cuts the repeated daily-bar fetch pattern from thousands of requests down to one fetch window per code.
+- Discovery backtests now short-circuit signals whose full forward replay window has not elapsed yet. This is a deliberate research choice: for the interactive dashboard, a "pending forward window" status is more honest and much cheaper than pretending today's signals can already be fully backtested.
+- Found and fixed a separate durability bug while validating the dashboard: repeated legacy JSONL imports into SQLite could fail on the `signal_key` unique constraint. The import path is now idempotent with SQLite `OR IGNORE`, so restarts and repeated reads do not poison the store.
+- Fresh API timing after the stabilization pass on the local machine:
+  - `/api/v1/discovery/data-quality?days=30` responded in about `0.4s`
+  - `/api/v1/discovery/dashboard?days=30&limit=5000&horizon_days=5` responded in about `7.9s`
+
+## 2026-07-08 signal invalidation exit ordering fix
+
+- Root cause: `_simulate_exit()` only checked `signal_invalidation_price` after an early `continue` that skipped bars without stop-loss or take-profit hits. That meant a clean close-below-invalidaton bar could fall through to the time-stop exit.
+- Fix: keep stop-loss and take-profit ahead of close-based invalidation, but let invalidation run even when neither intraday trigger fires.
+- Tradeoff: when take-profit and invalidation both happen on the same daily bar, the engine still prefers the intraday take-profit path. That keeps the simulation conservative and consistent with the existing stop-loss-first ambiguity handling.

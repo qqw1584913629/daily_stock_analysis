@@ -8,7 +8,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 > For user-friendly release highlights, see the [GitHub Releases](https://github.com/ZhuLinsen/daily_stock_analysis/releases) page.
 
 ## [Unreleased]
-
 ### Added
 
 - Added FastBull Chinese express-news driven stock discovery, including CLI/API/Web entry points and a ranked candidate pool.
@@ -16,6 +15,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Added backtest-ready news discovery trade plans with concrete entry zones, breakout triggers, stop-loss, take-profit,
   position percentage, and deterministic `rule_id` values.
 - Added an immediate news discovery decision label (`买` / `等` / `不买`) separate from the underlying entry strategy.
+- Added local JSONL discovery signal snapshots for every returned candidate, plus a discovery-specific backtest API/CLI
+  that groups win rate, average return, max drawdown, and stop/take-profit hit rates by `rule_id`.
+- Added SQLite-backed versioned discovery signal storage with `signal_version`, `features`, `news_ids`, and legacy JSONL import.
+- Added daily discovery data-quality audits plus `/api/v1/discovery/data-quality` and `/api/v1/discovery/dashboard` research endpoints.
+- Added a more realistic discovery backtest engine with configurable T+1 entry delay, minimum hold days, fill modes,
+  transaction costs, signal expiry, same-day signal de-duplication, and assumption/status reporting.
+- Added portfolio-aware discovery backtests with max-position caps, daily entry caps, sector exposure caps, loss-streak
+  size reduction, and limit-up / limit-down execution guards.
 
 ### Fixed
 - **CLI merge conflict recovery** — resolved unresolved merge conflicts in `main.py`, `data_provider/base.py`, and `src/overnight_holding/screener.py`; restored the modular CLI entrypoint and shared full-market quote access.
@@ -24,6 +31,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - **Admin auth env handling** — `ADMIN_AUTH_ENABLED` now honors process environment variables before falling back to `.env`.
 - **News discovery realtime quote high/low parsing** — fixed Tencent quote field mapping so discovery buy zones and
   breakout labels use actual intraday high/low values instead of treating the last-trade bundle as the low price.
+- **Discovery snapshot legacy import idempotency** — duplicate legacy JSONL rows or repeated process-level imports now
+  use SQLite `OR IGNORE` semantics instead of failing on the `signal_key` unique constraint.
 - 🐛 **历史报告狙击点位显示原始文本** (#452) — 历史详情页现优先展示 `raw_result.dashboard.battle_plan.sniper_points` 中的原始字符串，避免 `analysis_history` 数值列把区间、说明文字或复杂点位压缩成单个数字；保留原有数值列作为回退
 
 ### Changed
@@ -35,6 +44,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   name matching across thousands of FastBull items.
 - News discovery candidate `score` is now normalized to a 0-100 display scale, with the cumulative heat retained as
   `raw_score`.
+- Discovery dashboard/backtest responses now expose portfolio-level summary fields so research can distinguish raw
+  single-signal quality from portfolio-accepted trades.
+- Discovery dashboard responses now also include a `backtest_overview` summary so the Web research view can render
+  execution assumptions and status mix without issuing a second heavy backtest request.
+- Discovery backtests no longer treat every stored snapshot as a separate trade by default; same-stock same-day signals
+  are deduplicated and replayed with stored validity windows plus explicit execution assumptions.
+- Discovery backtests now prefetch daily bars once per stock code within a run and short-circuit signals whose full
+  forward replay window has not elapsed yet, reducing repeated provider calls during research.
+- News discovery now separates mapping confidence (`direct_stock` > `direct_prefix` > `industry` > `concept`), dampens
+  repeated broad industry/concept matches, and requires stricter score, volume, risk/reward, sector, market, and
+  technical filters before showing an immediate `买` label.
 - 🔎 **Fetcher failure observability** — historical data logs now record fetcher start/success/failure with elapsed time, explicit failover transitions, and clearer final outcomes; Efinance/Eastmoney failures now include upstream endpoint and normalized categories such as `remote_disconnect` and `timeout`; Akshare 新浪/腾讯实时行情日志 now also include upstream endpoint and classified failures for HTTP status, disconnects, and malformed payloads
 
 ### Added

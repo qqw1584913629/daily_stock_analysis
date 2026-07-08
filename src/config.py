@@ -175,6 +175,28 @@ class Config:
     news_discovery_cache_path: str = "data/news/fastbull_express_news.json"
     news_discovery_poll_interval_seconds: float = 5.0
     news_discovery_retention_days: int = 7
+    news_discovery_snapshot_enabled: bool = True
+    news_discovery_snapshot_path: str = "data/news/discovery_signal_snapshots.jsonl"
+    news_discovery_data_quality_enabled: bool = True
+    news_discovery_technical_filter_enabled: bool = True
+    news_discovery_technical_top_n: int = 20
+    news_discovery_backtest_entry_delay_days: int = 1
+    news_discovery_backtest_min_hold_days: int = 1
+    news_discovery_backtest_fill_mode: str = "trigger"
+    news_discovery_backtest_slippage_bps: float = 8.0
+    news_discovery_backtest_commission_bps: float = 3.0
+    news_discovery_backtest_stamp_tax_bps: float = 10.0
+    news_discovery_backtest_dedupe_same_day: bool = True
+    news_discovery_backtest_signal_expiry_days: int = 0
+    news_discovery_backtest_max_concurrent_positions: int = 5
+    news_discovery_backtest_max_new_positions_per_day: int = 3
+    news_discovery_backtest_max_position_pct: int = 20
+    news_discovery_backtest_max_industry_position_pct: int = 30
+    news_discovery_backtest_reduce_after_losses: int = 2
+    news_discovery_backtest_reduced_position_pct: int = 10
+    news_discovery_backtest_weak_market_max_total_exposure_pct: int = 30
+    news_discovery_backtest_weak_market_max_position_pct: int = 10
+    news_discovery_backtest_weak_market_skip_entries: bool = False
 
     # === Agent 模式配置 ===
     agent_mode: bool = False
@@ -655,6 +677,12 @@ class Config:
         else:
             # 未显式配置时，根据消息类型选择默认字节数
             wechat_max_bytes = 2048 if wechat_msg_type_lower == 'text' else 4000
+
+        news_discovery_backtest_fill_mode = (
+            os.getenv('NEWS_DISCOVERY_BACKTEST_FILL_MODE', 'trigger').strip().lower() or 'trigger'
+        )
+        if news_discovery_backtest_fill_mode not in {'trigger', 'close', 'next_open'}:
+            news_discovery_backtest_fill_mode = 'trigger'
         
         return cls(
             stock_list=stock_list,
@@ -773,6 +801,85 @@ class Config:
                 1,
                 int(os.getenv('NEWS_DISCOVERY_RETENTION_DAYS', '7')),
             ),
+            news_discovery_snapshot_enabled=os.getenv(
+                'NEWS_DISCOVERY_SNAPSHOT_ENABLED', 'true'
+            ).lower() == 'true',
+            news_discovery_snapshot_path=os.getenv(
+                'NEWS_DISCOVERY_SNAPSHOT_PATH', 'data/news/discovery_signal_snapshots.jsonl'
+            ).strip() or 'data/news/discovery_signal_snapshots.jsonl',
+            news_discovery_data_quality_enabled=os.getenv(
+                'NEWS_DISCOVERY_DATA_QUALITY_ENABLED', 'true'
+            ).lower() == 'true',
+            news_discovery_technical_filter_enabled=os.getenv(
+                'NEWS_DISCOVERY_TECHNICAL_FILTER_ENABLED', 'true'
+            ).lower() == 'true',
+            news_discovery_technical_top_n=max(
+                1,
+                min(100, int(os.getenv('NEWS_DISCOVERY_TECHNICAL_TOP_N', '20'))),
+            ),
+            news_discovery_backtest_entry_delay_days=max(
+                0,
+                int(os.getenv('NEWS_DISCOVERY_BACKTEST_ENTRY_DELAY_DAYS', '1')),
+            ),
+            news_discovery_backtest_min_hold_days=max(
+                0,
+                int(os.getenv('NEWS_DISCOVERY_BACKTEST_MIN_HOLD_DAYS', '1')),
+            ),
+            news_discovery_backtest_fill_mode=news_discovery_backtest_fill_mode,
+            news_discovery_backtest_slippage_bps=max(
+                0.0,
+                float(os.getenv('NEWS_DISCOVERY_BACKTEST_SLIPPAGE_BPS', '8')),
+            ),
+            news_discovery_backtest_commission_bps=max(
+                0.0,
+                float(os.getenv('NEWS_DISCOVERY_BACKTEST_COMMISSION_BPS', '3')),
+            ),
+            news_discovery_backtest_stamp_tax_bps=max(
+                0.0,
+                float(os.getenv('NEWS_DISCOVERY_BACKTEST_STAMP_TAX_BPS', '10')),
+            ),
+            news_discovery_backtest_dedupe_same_day=os.getenv(
+                'NEWS_DISCOVERY_BACKTEST_DEDUPE_SAME_DAY', 'true'
+            ).lower() == 'true',
+            news_discovery_backtest_signal_expiry_days=max(
+                0,
+                int(os.getenv('NEWS_DISCOVERY_BACKTEST_SIGNAL_EXPIRY_DAYS', '0')),
+            ),
+            news_discovery_backtest_max_concurrent_positions=max(
+                0,
+                int(os.getenv('NEWS_DISCOVERY_BACKTEST_MAX_CONCURRENT_POSITIONS', '5')),
+            ),
+            news_discovery_backtest_max_new_positions_per_day=max(
+                0,
+                int(os.getenv('NEWS_DISCOVERY_BACKTEST_MAX_NEW_POSITIONS_PER_DAY', '3')),
+            ),
+            news_discovery_backtest_max_position_pct=max(
+                0,
+                int(os.getenv('NEWS_DISCOVERY_BACKTEST_MAX_POSITION_PCT', '20')),
+            ),
+            news_discovery_backtest_max_industry_position_pct=max(
+                0,
+                int(os.getenv('NEWS_DISCOVERY_BACKTEST_MAX_INDUSTRY_POSITION_PCT', '30')),
+            ),
+            news_discovery_backtest_reduce_after_losses=max(
+                0,
+                int(os.getenv('NEWS_DISCOVERY_BACKTEST_REDUCE_AFTER_LOSSES', '2')),
+            ),
+            news_discovery_backtest_reduced_position_pct=max(
+                0,
+                int(os.getenv('NEWS_DISCOVERY_BACKTEST_REDUCED_POSITION_PCT', '10')),
+            ),
+            news_discovery_backtest_weak_market_max_total_exposure_pct=max(
+                0,
+                int(os.getenv('NEWS_DISCOVERY_BACKTEST_WEAK_MARKET_MAX_TOTAL_EXPOSURE_PCT', '30')),
+            ),
+            news_discovery_backtest_weak_market_max_position_pct=max(
+                0,
+                int(os.getenv('NEWS_DISCOVERY_BACKTEST_WEAK_MARKET_MAX_POSITION_PCT', '10')),
+            ),
+            news_discovery_backtest_weak_market_skip_entries=os.getenv(
+                'NEWS_DISCOVERY_BACKTEST_WEAK_MARKET_SKIP_ENTRIES', 'false'
+            ).lower() == 'true',
             agent_mode=os.getenv('AGENT_MODE', 'false').lower() == 'true',
             agent_max_steps=int(os.getenv('AGENT_MAX_STEPS', '10')),
             agent_skills=[s.strip() for s in os.getenv('AGENT_SKILLS', '').split(',') if s.strip()],

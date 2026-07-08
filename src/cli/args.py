@@ -277,6 +277,12 @@ def parse_arguments() -> argparse.Namespace:
     )
 
     parser.add_argument(
+        '--discover-backtest',
+        action='store_true',
+        help='Backtest stored FastBull discovery signal snapshots'
+    )
+
+    parser.add_argument(
         '--news-limit',
         type=int,
         default=None,
@@ -288,6 +294,170 @@ def parse_arguments() -> argparse.Namespace:
         type=int,
         default=None,
         help='Maximum number of news-driven stock candidates'
+    )
+
+    parser.add_argument(
+        '--discover-backtest-days',
+        type=int,
+        default=30,
+        help='Discovery snapshot lookback days for --discover-backtest'
+    )
+
+    parser.add_argument(
+        '--discover-backtest-horizon',
+        type=int,
+        default=5,
+        help='Forward trading-day window for --discover-backtest'
+    )
+
+    parser.add_argument(
+        '--discover-backtest-limit',
+        type=int,
+        default=1000,
+        help='Maximum discovery snapshots to backtest'
+    )
+
+    parser.add_argument(
+        '--discover-backtest-code',
+        type=str,
+        default=None,
+        help='Backtest only one stock code from discovery snapshots'
+    )
+
+    parser.add_argument(
+        '--discover-backtest-entry-delay',
+        type=int,
+        default=None,
+        help='Trading-day delay before entry, e.g. 1 for T+1'
+    )
+
+    parser.add_argument(
+        '--discover-backtest-min-hold-days',
+        type=int,
+        default=None,
+        help='Minimum trading days to hold before exits are allowed'
+    )
+
+    parser.add_argument(
+        '--discover-backtest-fill-mode',
+        type=str,
+        choices=['trigger', 'close', 'next_open'],
+        default=None,
+        help='Execution fill mode for discovery backtests'
+    )
+
+    parser.add_argument(
+        '--discover-backtest-slippage-bps',
+        type=float,
+        default=None,
+        help='Per-side slippage in basis points for discovery backtests'
+    )
+
+    parser.add_argument(
+        '--discover-backtest-commission-bps',
+        type=float,
+        default=None,
+        help='Per-side commission in basis points for discovery backtests'
+    )
+
+    parser.add_argument(
+        '--discover-backtest-stamp-tax-bps',
+        type=float,
+        default=None,
+        help='Exit stamp tax in basis points for discovery backtests'
+    )
+
+    parser.add_argument(
+        '--discover-backtest-signal-expiry-days',
+        type=int,
+        default=None,
+        help='Override signal validity window in trading days; 0 keeps stored trade-plan validity'
+    )
+
+    parser.add_argument(
+        '--discover-backtest-max-positions',
+        type=int,
+        default=None,
+        help='Maximum concurrent open positions in discovery backtests'
+    )
+
+    parser.add_argument(
+        '--discover-backtest-max-new-positions-per-day',
+        type=int,
+        default=None,
+        help='Maximum new positions opened on the same trading day'
+    )
+
+    parser.add_argument(
+        '--discover-backtest-max-position-pct',
+        type=int,
+        default=None,
+        help='Maximum position size per accepted discovery signal'
+    )
+
+    parser.add_argument(
+        '--discover-backtest-max-industry-position-pct',
+        type=int,
+        default=None,
+        help='Maximum total exposure for one industry or sector'
+    )
+
+    parser.add_argument(
+        '--discover-backtest-reduce-after-losses',
+        type=int,
+        default=None,
+        help='Reduce position size after this many consecutive realized losses'
+    )
+
+    parser.add_argument(
+        '--discover-backtest-reduced-position-pct',
+        type=int,
+        default=None,
+        help='Reduced position size applied after the consecutive-loss threshold is hit'
+    )
+
+    parser.add_argument(
+        '--discover-backtest-weak-market-max-total-exposure-pct',
+        type=int,
+        default=None,
+        help='Maximum total exposure allowed when the market is weak'
+    )
+
+    parser.add_argument(
+        '--discover-backtest-weak-market-max-position-pct',
+        type=int,
+        default=None,
+        help='Maximum single-position size allowed when the market is weak'
+    )
+
+    discover_backtest_weak_market_group = parser.add_mutually_exclusive_group()
+    discover_backtest_weak_market_group.add_argument(
+        '--discover-backtest-weak-market-skip-entries',
+        dest='discover_backtest_weak_market_skip_entries',
+        action='store_true',
+        default=None,
+        help='Skip new entries entirely when the market is weak'
+    )
+    discover_backtest_weak_market_group.add_argument(
+        '--discover-backtest-weak-market-allow-entries',
+        dest='discover_backtest_weak_market_skip_entries',
+        action='store_false',
+        help='Allow reduced weak-market entries'
+    )
+
+    discover_backtest_dedupe_group = parser.add_mutually_exclusive_group()
+    discover_backtest_dedupe_group.add_argument(
+        '--discover-backtest-dedupe',
+        dest='discover_backtest_dedupe',
+        action='store_true',
+        default=None,
+        help='Dedupe same-stock same-day discovery signals before backtesting'
+    )
+    discover_backtest_dedupe_group.add_argument(
+        '--discover-backtest-no-dedupe',
+        dest='discover_backtest_dedupe',
+        action='store_false',
+        help='Keep every same-stock same-day discovery signal in the backtest'
     )
 
     parser.add_argument(
